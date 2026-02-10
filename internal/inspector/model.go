@@ -492,12 +492,17 @@ func (m Model) renderSourcePane(width, height int) string {
 		contentHeight = 1
 	}
 
-	// Determine highlight range in line/col space
-	var hlStartLine, hlEndLine int
+	// Compute highlight range as line/col for character-level precision
+	var hlStartLine, hlStartCol, hlEndLine, hlEndCol int
 	if m.highlightStart > 0 && m.highlightEnd > 0 && m.index != nil {
-		hlStartLine, _ = m.index.offsetToLineCol(m.highlightStart)
-		hlEndLine, _ = m.index.offsetToLineCol(m.highlightEnd)
+		hlStartLine, hlStartCol = m.index.offsetToLineCol(m.highlightStart)
+		hlEndLine, hlEndCol = m.index.offsetToLineCol(m.highlightEnd)
 	}
+
+	hlStyle := lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("117"))
+	cursorStyle := lipgloss.NewStyle().Reverse(true).Bold(true)
+	gutterNormal := lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	gutterCursor := lipgloss.NewStyle().Foreground(lipgloss.Color("226")).Bold(true)
 
 	for i := 0; i < contentHeight; i++ {
 		lineIdx := m.sourceScrollY + i
@@ -508,30 +513,56 @@ func (m Model) renderSourcePane(width, height int) string {
 
 		lineNum := fmt.Sprintf("%*d ", gutterWidth, lineIdx+1)
 		content := m.sourceLines[lineIdx]
+		lineNo := lineIdx + 1 // 1-based
 
-		// Build the line with potential highlighting
-		var rendered string
-		isCursorLine := (lineIdx == m.sourceCursorLine && m.focus == FocusSource)
-		isHighlighted := (hlStartLine > 0 && lineIdx+1 >= hlStartLine && lineIdx+1 <= hlEndLine)
+		isCursorLine := (lineIdx == m.sourceCursorLine)
+		showCursor := isCursorLine && m.focus == FocusSource
 
-		gutterStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+		// Render gutter
+		gs := gutterNormal
 		if isCursorLine {
-			gutterStyle = gutterStyle.Foreground(lipgloss.Color("226"))
+			gs = gutterCursor
+		}
+		gutter := gs.Render(lineNum)
+
+		// Build content with per-character highlighting and cursor
+		var rendered strings.Builder
+		runes := []rune(content)
+		for col := 0; col < len(runes); col++ {
+			ch := string(runes[col])
+			col1 := col + 1 // 1-based column
+
+			isHL := false
+			if hlStartLine > 0 {
+				// Check if this character is within [hlStart, hlEnd)
+				if lineNo > hlStartLine && lineNo < hlEndLine {
+					isHL = true
+				} else if lineNo == hlStartLine && lineNo == hlEndLine {
+					isHL = col1 >= hlStartCol && col1 < hlEndCol
+				} else if lineNo == hlStartLine {
+					isHL = col1 >= hlStartCol
+				} else if lineNo == hlEndLine {
+					isHL = col1 < hlEndCol
+				}
+			}
+
+			isCursorChar := showCursor && col == m.sourceCursorCol
+
+			if isCursorChar {
+				rendered.WriteString(cursorStyle.Render(ch))
+			} else if isHL {
+				rendered.WriteString(hlStyle.Render(ch))
+			} else {
+				rendered.WriteString(ch)
+			}
 		}
 
-		if isHighlighted {
-			hlStyle := lipgloss.NewStyle().Background(lipgloss.Color("236"))
-			rendered = gutterStyle.Render(lineNum) + hlStyle.Render(content)
-		} else {
-			rendered = gutterStyle.Render(lineNum) + content
+		// If cursor is at end of line, show a cursor block
+		if showCursor && m.sourceCursorCol >= len(runes) {
+			rendered.WriteString(cursorStyle.Render(" "))
 		}
 
-		if isCursorLine {
-			cursorStyle := lipgloss.NewStyle().Bold(true)
-			rendered = cursorStyle.Render(rendered)
-		}
-
-		lines = append(lines, padRight(rendered, width))
+		lines = append(lines, padRight(gutter+rendered.String(), width))
 	}
 
 	return lipgloss.NewStyle().Width(width).MaxWidth(width).MaxWidth(width).Render(strings.Join(lines, "\n"))
