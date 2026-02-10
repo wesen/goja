@@ -55,6 +55,10 @@ type Model struct {
 
 	// Selected node
 	selectedNodeID NodeID // -1 for none
+
+	// Highlight-usages state
+	highlightedBinding *BindingRecord // non-nil when usages are highlighted
+	usageHighlights    []NodeID       // all node IDs to highlight for the current binding
 }
 
 // NewModel creates a new inspector model.
@@ -208,6 +212,21 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.treeMoveSelection(-m.treeViewportHeight() / 2)
 			m.syncTreeToSource()
 		}
+		return m, nil
+
+	case "d":
+		// Go-to-definition: jump to declaration of identifier under cursor
+		m.goToDefinition()
+		return m, nil
+
+	case "*":
+		// Highlight usages: toggle highlight of all usages of binding under cursor
+		m.toggleHighlightUsages()
+		return m, nil
+
+	case "esc", "escape":
+		// Clear usage highlights
+		m.clearHighlightUsages()
 		return m, nil
 	}
 
@@ -417,6 +436,82 @@ func (m *Model) syncTreeToSource() {
 	m.ensureSourceCursorVisible()
 }
 
+// --- Go-to-definition and highlight-usages ---
+
+func (m *Model) goToDefinition() {
+	if m.index == nil || m.index.Resolution == nil {
+		return
+	}
+
+	// Find the identifier under cursor
+	nodeID := m.selectedNodeID
+	if nodeID < 0 {
+		return
+	}
+
+	b := m.index.Resolution.BindingForNode(nodeID)
+	if b == nil {
+		return
+	}
+
+	// Jump to declaration
+	declNode := m.index.Nodes[b.DeclNodeID]
+	if declNode == nil {
+		return
+	}
+
+	// Move cursor to declaration
+	m.sourceCursorLine = declNode.StartLine - 1
+	m.sourceCursorCol = declNode.StartCol - 1
+	m.ensureSourceCursorVisible()
+	m.highlightStart = declNode.Start
+	m.highlightEnd = declNode.End
+
+	// Select declaration node in tree
+	m.selectedNodeID = b.DeclNodeID
+	m.index.ExpandTo(b.DeclNodeID)
+	m.refreshTreeVisible()
+	for i, vid := range m.treeVisibleNodes {
+		if vid == b.DeclNodeID {
+			m.treeSelectedIdx = i
+			break
+		}
+	}
+	m.ensureTreeSelectionVisible()
+}
+
+func (m *Model) toggleHighlightUsages() {
+	if m.index == nil || m.index.Resolution == nil {
+		return
+	}
+
+	nodeID := m.selectedNodeID
+	if nodeID < 0 {
+		return
+	}
+
+	b := m.index.Resolution.BindingForNode(nodeID)
+	if b == nil {
+		// Try the current cursor position — might be a different node
+		m.clearHighlightUsages()
+		return
+	}
+
+	// If already highlighting this binding, toggle off
+	if m.highlightedBinding == b {
+		m.clearHighlightUsages()
+		return
+	}
+
+	m.highlightedBinding = b
+	m.usageHighlights = b.AllUsages()
+}
+
+func (m *Model) clearHighlightUsages() {
+	m.highlightedBinding = nil
+	m.usageHighlights = nil
+}
+
 // --- View ---
 
 func (m Model) View() string {
@@ -500,9 +595,25 @@ func (m Model) renderSourcePane(width, height int) string {
 	}
 
 	hlStyle := lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("117"))
+	usageStyle := lipgloss.NewStyle().Background(lipgloss.Color("58")).Foreground(lipgloss.Color("229")).Bold(true)
 	cursorStyle := lipgloss.NewStyle().Reverse(true).Bold(true)
 	gutterNormal := lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
 	gutterCursor := lipgloss.NewStyle().Foreground(lipgloss.Color("226")).Bold(true)
+
+	// Precompute usage highlight ranges (line/col)
+	type hlRange struct{ startLine, startCol, endLine, endCol int }
+	var usageRanges []hlRange
+	if m.highlightedBinding != nil && m.index != nil {
+		for _, nid := range m.usageHighlights {
+			node := m.index.Nodes[nid]
+			if node == nil {
+				continue
+			}
+			sl, sc := m.index.offsetToLineCol(node.Start)
+			el, ec := m.index.offsetToLineCol(node.End)
+			usageRanges = append(usageRanges, hlRange{sl, sc, el, ec})
+		}
+	}
 
 	for i := 0; i < contentHeight; i++ {
 		lineIdx := m.sourceScrollY + i
@@ -546,10 +657,32 @@ func (m Model) renderSourcePane(width, height int) string {
 				}
 			}
 
+			// Check usage highlights
+			isUsageHL := false
+			for _, ur := range usageRanges {
+				if lineNo > ur.startLine && lineNo < ur.endLine {
+					isUsageHL = true
+					break
+				} else if lineNo == ur.startLine && lineNo == ur.endLine {
+					if col1 >= ur.startCol && col1 < ur.endCol {
+						isUsageHL = true
+						break
+					}
+				} else if lineNo == ur.startLine && col1 >= ur.startCol {
+					isUsageHL = true
+					break
+				} else if lineNo == ur.endLine && col1 < ur.endCol {
+					isUsageHL = true
+					break
+				}
+			}
+
 			isCursorChar := showCursor && col == m.sourceCursorCol
 
 			if isCursorChar {
 				rendered.WriteString(cursorStyle.Render(ch))
+			} else if isUsageHL {
+				rendered.WriteString(usageStyle.Render(ch))
 			} else if isHL {
 				rendered.WriteString(hlStyle.Render(ch))
 			} else {
@@ -633,7 +766,31 @@ func (m Model) renderTreePane(width, height int) string {
 		label := node.DisplayLabel()
 		span := fmt.Sprintf(" [%d..%d]", node.Start, node.End)
 
-		line := indent + expandMarker + " " + label + span
+		// Add scope resolution hint for Identifier nodes
+		scopeHint := ""
+		if node.Kind == "Identifier" && m.index.Resolution != nil {
+			if m.index.Resolution.IsDeclaration(nodeID) {
+				b := m.index.Resolution.BindingForNode(nodeID)
+				if b != nil {
+					scopeHint = fmt.Sprintf(" [%s decl]", b.Kind)
+				}
+			} else if m.index.Resolution.IsReference(nodeID) {
+				scopeHint = " [ref]"
+			} else if m.index.Resolution.IsUnresolved(nodeID) {
+				scopeHint = " [global]"
+			}
+		}
+
+		line := indent + expandMarker + " " + label + span + scopeHint
+
+		// Check if this node is part of usage highlights
+		isUsageNode := false
+		for _, uid := range m.usageHighlights {
+			if uid == nodeID {
+				isUsageNode = true
+				break
+			}
+		}
 
 		isSelected := (nodeID == m.selectedNodeID)
 		if isSelected {
@@ -642,6 +799,11 @@ func (m Model) renderTreePane(width, height int) string {
 				Background(lipgloss.Color("62")).
 				Bold(true)
 			line = selStyle.Render(line)
+		} else if isUsageNode {
+			usageTreeStyle := lipgloss.NewStyle().
+				Foreground(lipgloss.Color("229")).
+				Background(lipgloss.Color("58"))
+			line = usageTreeStyle.Render(line)
 		}
 
 		lines = append(lines, padRight(line, width))
@@ -676,6 +838,24 @@ func (m Model) renderStatusBar() string {
 		}
 	}
 
+	// Add binding info if on an identifier
+	if m.selectedNodeID >= 0 && m.index != nil && m.index.Resolution != nil {
+		b := m.index.Resolution.BindingForNode(m.selectedNodeID)
+		if b != nil {
+			usages := len(b.References) + 1 // +1 for decl
+			parts = append(parts, fmt.Sprintf("binding: %s (%s, %d usages)", b.Name, b.Kind, usages))
+		} else if m.index.Resolution.IsUnresolved(m.selectedNodeID) {
+			node := m.index.Nodes[m.selectedNodeID]
+			if node != nil {
+				parts = append(parts, fmt.Sprintf("'%s' (global/unresolved)", node.Label))
+			}
+		}
+	}
+
+	if m.highlightedBinding != nil {
+		parts = append(parts, fmt.Sprintf("★ %d usages of '%s'", len(m.usageHighlights), m.highlightedBinding.Name))
+	}
+
 	parts = append(parts, fmt.Sprintf("cursor: %d:%d", m.sourceCursorLine+1, m.sourceCursorCol+1))
 
 	return style.Render(strings.Join(parts, " │ "))
@@ -687,7 +867,7 @@ func (m Model) renderHelp() string {
 		Width(m.width).
 		Padding(0, 1)
 
-	return style.Render("Tab:switch pane │ j/k:up/down │ h/l:left/right │ Space:toggle │ Enter:jump │ g/G:top/bottom │ ^D/^U:page │ q:quit")
+	return style.Render("Tab:pane │ j/k:move │ h/l:left/right │ Space:toggle │ Enter:jump │ d:go-to-def │ *:usages │ Esc:clear │ q:quit")
 }
 
 // truncateAnsi truncates a string that may contain ANSI escape sequences

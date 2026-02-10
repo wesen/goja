@@ -15,6 +15,7 @@ type Index struct {
 	Nodes          map[NodeID]*NodeRecord
 	RootID         NodeID
 	OrderedByStart []NodeID // sorted by (Start asc, End desc) for containment lookup
+	Resolution     *Resolution
 	nextID         NodeID
 	src            string
 	fileObj        *file.File

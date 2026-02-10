@@ -27,10 +27,11 @@ func main() {
 	// Parse the source
 	program, parseErr := parser.ParseFile(nil, filename, sourceText, 0)
 
-	// Build the index (even partial parse can produce an AST)
+	// Build the index and resolve scopes (even partial parse can produce an AST)
 	var index *inspector.Index
 	if program != nil {
 		index = inspector.BuildIndex(program, sourceText)
+		index.Resolution = inspector.Resolve(program, index)
 	}
 
 	model := inspector.NewModel(filename, sourceText, program, parseErr, index)
