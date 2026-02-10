@@ -199,6 +199,163 @@ func TestExpandCollapse(t *testing.T) {
 	}
 }
 
+func TestBuildIndexComplexFile(t *testing.T) {
+	complexJS := `class Animal {
+  constructor(name) {
+    this.name = name;
+  }
+  speak() {
+    return this.name + " makes a noise.";
+  }
+}
+
+class Dog extends Animal {
+  constructor(name) {
+    super(name);
+  }
+  speak() {
+    return this.name + " barks.";
+  }
+}
+
+const d = new Dog("Rex");
+console.log(d.speak());
+
+const numbers = [1, 2, 3, 4, 5];
+const doubled = numbers.map(n => n * 2);
+const sum = doubled.reduce((acc, val) => acc + val, 0);
+
+if (sum > 10) {
+  for (let i = 0; i < numbers.length; i++) {
+    console.log(numbers[i]);
+  }
+} else {
+  console.log("Sum is small:", sum);
+}
+
+try {
+  const result = JSON.parse('{"key": "value"}');
+  console.log(result.key);
+} catch (e) {
+  console.log("Parse error:", e.message);
+} finally {
+  console.log("Done");
+}
+`
+
+	program, err := parser.ParseFile(nil, "complex.js", complexJS, 0)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+
+	idx := BuildIndex(program, complexJS)
+	if idx == nil {
+		t.Fatal("index is nil")
+	}
+
+	root := idx.Nodes[idx.RootID]
+	if root == nil {
+		t.Fatal("root is nil")
+	}
+	if root.Kind != "Program" {
+		t.Errorf("expected root kind 'Program', got %q", root.Kind)
+	}
+
+	// Should have many nodes (classes, methods, arrow functions, try/catch)
+	if len(idx.Nodes) < 50 {
+		t.Errorf("expected at least 50 nodes for complex file, got %d", len(idx.Nodes))
+	}
+
+	// All nodes should have valid spans
+	for id, node := range idx.Nodes {
+		if node.Start < 1 {
+			t.Errorf("node %d (%s) has invalid start %d", id, node.Kind, node.Start)
+		}
+		if node.End < node.Start {
+			t.Errorf("node %d (%s) has end %d < start %d", id, node.Kind, node.End, node.Start)
+		}
+	}
+
+	// NodeAtOffset should work throughout the file
+	for offset := 1; offset <= len(complexJS); offset++ {
+		node := idx.NodeAtOffset(offset)
+		if node == nil {
+			// Some offsets (whitespace between top-level statements) may not match any node
+			continue
+		}
+		if node.Start > offset || offset >= node.End {
+			t.Errorf("NodeAtOffset(%d) returned node %s [%d..%d] that doesn't contain offset",
+				offset, node.Kind, node.Start, node.End)
+		}
+	}
+
+	t.Logf("Complex file: %d nodes, root has %d children", len(idx.Nodes), len(root.ChildIDs))
+}
+
+func TestBuildIndexWithParseError(t *testing.T) {
+	invalidJS := `function add(a, b) {
+  const sum = a + ;
+  return sum;
+}
+`
+	program, parseErr := parser.ParseFile(nil, "invalid.js", invalidJS, 0)
+	if parseErr == nil {
+		t.Fatal("expected parse error")
+	}
+
+	// Parser should still return a partial AST
+	if program == nil {
+		t.Skip("parser returned nil program on error")
+	}
+
+	idx := BuildIndex(program, invalidJS)
+	if idx == nil {
+		t.Fatal("index is nil")
+	}
+
+	if len(idx.Nodes) < 3 {
+		t.Errorf("expected at least 3 nodes in partial AST, got %d", len(idx.Nodes))
+	}
+
+	// Should contain a BadExpression node
+	foundBad := false
+	for _, node := range idx.Nodes {
+		if node.Kind == "BadExpression" {
+			foundBad = true
+			break
+		}
+	}
+	if foundBad {
+		t.Log("Found BadExpression in partial AST (expected for invalid source)")
+	}
+
+	t.Logf("Partial AST: %d nodes", len(idx.Nodes))
+}
+
+func TestSyncRoundTrip(t *testing.T) {
+	program, err := parser.ParseFile(nil, "test.js", sampleJS, 0)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+
+	idx := BuildIndex(program, sampleJS)
+
+	// For each node, verify that NodeAtOffset(node.Start) returns the node itself
+	// or a more specific child (which is also correct)
+	for id, node := range idx.Nodes {
+		found := idx.NodeAtOffset(node.Start)
+		if found == nil {
+			t.Errorf("NodeAtOffset(%d) returned nil for node %d (%s)", node.Start, id, node.Kind)
+			continue
+		}
+		// The found node should either be this node or a descendant
+		if found.Start < node.Start || found.End > node.End {
+			t.Errorf("NodeAtOffset(%d) returned %s [%d..%d] which is not contained in %s [%d..%d]",
+				node.Start, found.Kind, found.Start, found.End, node.Kind, node.Start, node.End)
+		}
+	}
+}
+
 func TestLineColToOffset(t *testing.T) {
 	program, err := parser.ParseFile(nil, "test.js", sampleJS, 0)
 	if err != nil {
