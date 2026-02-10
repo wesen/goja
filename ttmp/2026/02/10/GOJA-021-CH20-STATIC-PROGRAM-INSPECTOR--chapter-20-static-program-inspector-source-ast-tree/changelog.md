@@ -56,3 +56,12 @@ Step 7: Added integration tests for complex file, parse error, and sync round-tr
 
 - /home/manuel/code/others/goja/internal/inspector/index_test.go — Three new integration test functions
 
+
+## 2026-02-10
+
+Step 8: Character-level highlighting and visible cursor - replaced line-level highlight with per-char precision, added reverse-video cursor (commit 06712eb)
+
+### Related Files
+
+- /home/manuel/code/others/goja/internal/inspector/model.go — Rewrote source pane rendering for character-level highlight and cursor
+

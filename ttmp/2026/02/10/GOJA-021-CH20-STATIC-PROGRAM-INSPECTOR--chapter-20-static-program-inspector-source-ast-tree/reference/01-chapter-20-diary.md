@@ -557,3 +557,60 @@ All 10 tests pass. All 18 ticket tasks are complete.
 
 ### Technical details
 - Final test count: 10 test functions covering BuildIndex, NodeAtOffset, OffsetToLineCol, AncestorPath, VisibleNodes, ExpandCollapse, ComplexFile, ParseError, SyncRoundTrip, LineColToOffset
+
+## Step 8: Character-level highlighting and visible cursor
+
+Replaced the line-level source highlight with per-character precision. Previously, selecting a node highlighted entire lines; now only the exact byte range `[Start, End)` is styled. A visible cursor (reverse-video block) was also added so users can see exactly where the cursor sits.
+
+The change was entirely in `renderSourcePane`: the inner loop now iterates rune-by-rune over each visible line, computing whether each character falls within the highlight range `[hlStartLine:hlStartCol, hlEndLine:hlEndCol)` and whether it's the cursor position. Three styles are applied per character: cursor (reverse+bold), highlight (blue-on-gray), or plain.
+
+### Prompt Context
+
+**User prompt (verbatim):** "make the scoping fit tigher, like if i'm on const sum = .a + b (. is the cursor, which is not there yet), then highlight the identifier \"a\". Also do the same in reverse, only highlight the tightest node selected."
+
+**Assistant interpretation:** Source pane needs a visible cursor and per-character highlighting restricted to the selected node's exact span in both sync directions.
+
+**Inferred user intent:** The UI should make the AST↔source mapping precise and obvious — user should see exactly which characters belong to the selected node.
+
+**Commit (code):** 06712eb — "Tight character-level highlighting and visible cursor in source pane"
+
+### What I did
+- Rewrote the source pane rendering loop in `renderSourcePane`
+- Each character is individually checked against the highlight range `[hlStartLine:hlStartCol, hlEndLine:hlEndCol)`
+- Added reverse-video cursor at `(sourceCursorLine, sourceCursorCol)`, including end-of-line block
+- Verified: cursor on `a` in `a + b` selects `Identifier [36..37]`, cursor on `+` selects `BinaryExpression [36..41]`
+- Verified reverse: tree→source for `Identifier "sum"` highlights exactly `sum` (3 chars), `BlockStatement` highlights `{...}` across lines with correct start/end clipping
+
+### Why
+- Line-level highlighting obscures the actual node boundary — users can't tell whether the whole line or a substring is the selected span
+- A visible cursor is essential for users to know their exact position when navigating character-by-character
+
+### What worked
+- `NodeAtOffset` already returned the tightest node — no index changes needed
+- Per-character rendering with lipgloss styles produces correct ANSI output
+- Multi-line highlights correctly start mid-line and end mid-line
+
+### What didn't work
+- N/A — clean implementation
+
+### What I learned
+- The original `NodeAtOffset` was already correct at picking the smallest node; the line-level highlighting was the only problem
+
+### What was tricky to build
+- The per-character highlight check must handle four cases: (1) single-line range (both start and end on same line), (2) first line of multi-line (only from start col onward), (3) last line (only up to end col), (4) middle lines (entire line highlighted). Getting the boundary conditions right for column comparisons required care with 1-based vs 0-based conventions.
+
+### What warrants a second pair of eyes
+- Performance: rendering each character individually with `lipgloss.Render` creates many small styled strings. For very long lines this could be slow; a span-based approach would be faster.
+
+### What should be done in the future
+- Optimize by grouping consecutive characters with the same style into spans
+- Consider adding a subtle underline or different background for the cursor line itself (independent of node highlight)
+
+### Code review instructions
+- Open `internal/inspector/model.go`, find `renderSourcePane`
+- The core change is the per-character loop starting at `for col := 0; col < len(runes); col++`
+- Test in tmux: move cursor to specific characters and verify status bar shows the tightest node
+
+### Technical details
+- Styles used: `cursorStyle = Reverse(true).Bold(true)`, `hlStyle = Background("236").Foreground("117")`, `gutterCursor = Foreground("226").Bold(true)`
+- Verified with ANSI capture: `tmux capture-pane -t inspector -p -e`
