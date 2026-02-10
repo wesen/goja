@@ -20,3 +20,9 @@
 - [x] Handle parse errors: error display in AST pane, error marker in source pane
 - [x] Add unit tests for AST index, offset utilities, and NodeAtOffset algorithm
 - [x] Integration test: end-to-end parse+index+sync for sample JS fixtures
+- [x] Build scope resolver: ScopeRecord, BindingRecord, Resolution types + Resolve() function in resolve.go
+- [x] Unit tests for scope resolver: var hoisting, let/const block scoping, function params, catch binding
+- [x] Wire Resolution into Index and model; show [decl]/[ref]/[unresolved] hints on Identifier tree nodes
+- [x] Implement go-to-definition key (gd): jump to declaration from any reference identifier
+- [x] Implement highlight-usages key (*): highlight all references+declaration of the binding under cursor
+- [x] Test go-to-def and highlight-usages in tmux with sample fixtures

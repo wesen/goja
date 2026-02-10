@@ -666,3 +666,82 @@ The fix: after failing the value-level interface check, try `fv.Addr().Interface
 
 ### Technical details
 - Go spec: "The method set of a type determines the interfaces that the type implements". For struct type `T`, the method set is methods with receiver `T`. For `*T`, it's methods with receiver `T` or `*T`. Since `Idx0()` has receiver `*Identifier`, only `*Identifier` satisfies `ast.Node`.
+
+## Step 10: Scope resolver, go-to-definition, and highlight-usages
+
+This was the largest single step — adding semantic scope analysis to the static inspector. The user asked how go-to-definition and highlight-usages would work. I wrote an analysis document examining goja's compiler scope machinery (`scope` struct, `lookupName`, `bindNameLexical`) and concluded that while the compiler does full scope resolution, it's too tightly coupled to code generation to reuse directly. I then built a standalone scope resolver in `resolve.go` using a two-pass algorithm (collect declarations with hoisting, then resolve references), and wired it into the TUI with three new keybindings.
+
+The resolver handles var/let/const declarations, function declarations with hoisting, function and arrow parameters, catch bindings, and block scoping. It correctly excludes property access identifiers (e.g., `log` in `console.log`) from scope resolution. Unresolved identifiers (globals like `console`) are tracked separately.
+
+### Prompt Context
+
+**User prompt (verbatim):** "How would we extend this setup to have \"go to definition\" or highlight the usages?"
+
+followed by: "write your analysis in a new document in the ticket, then expand the tool."
+
+**Assistant interpretation:** Research what's needed for scope-aware navigation, document the analysis, then implement go-to-definition and highlight-usages.
+
+**Inferred user intent:** Make the inspector semantically useful — not just syntax browsing but actual code intelligence.
+
+**Commit (code):** ebe6d55 — "Add scope resolver, go-to-definition (d), and highlight-usages (*)"
+
+### What I did
+- Researched goja's compiler scope machinery: `scope`, `binding`, `lookupName`, `bindNameLexical`, `createBindings`, `compileIdentifierExpression`
+- Created analysis document: `analysis/01-scope-analysis-go-to-definition-and-highlight-usages-for-the-static-inspector.md`
+- Built `internal/inspector/resolve.go` (988 lines): `ScopeRecord`, `BindingRecord`, `Resolution`, `Resolve()`, two-pass algorithm
+- Built `internal/inspector/resolve_test.go` (361 lines): 10 test functions
+- Wired Resolution into Index and Model
+- Added `d` key: go-to-definition (jump from reference to declaration)
+- Added `*` key: highlight all usages of binding under cursor
+- Added `Esc` key: clear usage highlights
+- Added `[decl]/[ref]/[global]` hints on Identifier nodes in tree
+- Added binding info to status bar
+- Tested in tmux: `result` go-to-def jumped from line 7 to line 6 declaration, `add` go-to-def jumped from call to function name
+
+### Why
+- Scope analysis is the foundation for all code intelligence features
+- Go-to-definition and highlight-usages are the two most common IDE operations
+- A standalone resolver is more maintainable than coupling to goja's compiler internals
+
+### What worked
+- Two-pass algorithm cleanly separates declaration collection (with hoisting) from reference resolution
+- Block scoping test verifies inner `let x` shadows outer `let x` correctly
+- DotExpression.Identifier exclusion prevents false positives on property access
+- All 20 tests (10 index + 10 resolve) pass consistently
+
+### What didn't work
+- Initial resolve tests were flaky due to Go map iteration non-determinism: `findNodeID` in the resolver and `findIdentifierNodeExact` in tests iterated maps and could return different NodeIDs for the same identifier position
+- Fix: both functions now return the lowest NodeID on ties, making them deterministic
+
+### What I learned
+- goja's compiler scope analysis (`scope.lookupName`) is production-quality but has side effects (moveToStash, argsNeeded) that make it unusable for read-only analysis
+- JavaScript's var hoisting requires a two-pass approach: you must register all `var` declarations in the enclosing function scope BEFORE resolving references, because `var x` is visible throughout the function even before its textual declaration
+- The distinction between declaration-site and reference-site identifiers is the key invariant: the same `Identifier` node type is used for both, and the context determines which it is
+
+### What was tricky to build
+- The scope matching during the resolve pass: when entering a `BlockStatement`, we need to find the scope that was created during the declaration pass. The match is by offset range and scope kind. If the declaration pass skips creating a scope (because the block has no lexical declarations), the resolve pass must also skip. Getting this symmetric was the main correctness challenge.
+- Handling the dual nature of `PropertyShort` in object literals: `{ x }` is both a property name AND a variable reference (shorthand property). The resolver correctly calls `resolveIdentifier` for these.
+
+### What warrants a second pair of eyes
+- The resolver does not yet handle destructuring patterns in `let/const` declarations (e.g., `const { a, b } = obj`). The infrastructure is there (`collectBindingTarget` handles `ObjectPattern` and `ArrayPattern`) but it hasn't been tested with destructuring.
+- The `findNodeID` determinism fix (lowest NodeID on ties) assumes there aren't legitimate duplicate Identifier nodes at the exact same offset. If the walker creates duplicates, we should fix that at the walker level.
+
+### What should be done in the future
+- Add destructuring binding tests
+- Add class name binding support
+- Add for-loop per-iteration scoping
+- Consider showing scope boundaries visually (e.g., highlighting the scope that a binding belongs to)
+- Add "find all references" as a navigation shortcut (jump between usages with n/N)
+
+### Code review instructions
+- Start with `internal/inspector/resolve.go`: read the `Resolve()` function, then `collectDeclStatement` (pass 1), then `resolveStatement`/`resolveExpression` (pass 2)
+- Read the analysis doc for architectural context
+- Run tests: `go test ./internal/inspector/ -v -count=1`
+- Manual test: `go build -o goja-inspector ./cmd/goja-inspector/ && ./goja-inspector testdata/sample.js`, navigate to an identifier, press `d` then `*`
+
+### Technical details
+- Key types: `ScopeRecord`, `BindingRecord`, `Resolution`, `ScopeKind`, `BindingKind`
+- Key algorithm: two-pass resolve — `collectDeclarations` (hoists var/function, creates block scopes for let/const) → `resolveStatements` (walks expressions, calls `lookupBinding` for each Identifier)
+- UI keys: `d` (go-to-def), `*` (highlight usages), `Esc` (clear)
+- Tree annotations: `[var decl]`, `[const decl]`, `[function decl]`, `[param decl]`, `[catch decl]`, `[ref]`, `[global]`
+- File sizes: resolve.go=988 lines, resolve_test.go=361 lines, model.go changes=+184 lines

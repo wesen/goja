@@ -74,3 +74,14 @@ Step 9: Fix walker to discover value-type Identifier fields (e.g. DotExpression.
 
 - /home/manuel/code/others/goja/internal/inspector/index.go — Added fv.Addr() check for struct values with pointer-receiver ast.Node methods
 
+
+## 2026-02-10
+
+Step 10: Scope resolver + go-to-definition + highlight-usages — full scope analysis with var hoisting, block scoping, 10 tests, d/*/Esc keys, tree hints (commit ebe6d55)
+
+### Related Files
+
+- /home/manuel/code/others/goja/internal/inspector/model.go — go-to-def
+- /home/manuel/code/others/goja/internal/inspector/resolve.go — Two-pass scope resolver: declarations→references
+- /home/manuel/code/others/goja/internal/inspector/resolve_test.go — 10 scope resolution tests covering all binding kinds
+
