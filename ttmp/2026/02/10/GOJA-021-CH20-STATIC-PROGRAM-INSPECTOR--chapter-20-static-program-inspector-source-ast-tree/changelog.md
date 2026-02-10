@@ -65,3 +65,12 @@ Step 8: Character-level highlighting and visible cursor - replaced line-level hi
 
 - /home/manuel/code/others/goja/internal/inspector/model.go — Rewrote source pane rendering for character-level highlight and cursor
 
+
+## 2026-02-10
+
+Step 9: Fix walker to discover value-type Identifier fields (e.g. DotExpression.Identifier 'log') via pointer-receiver addressability check (commit 591402a)
+
+### Related Files
+
+- /home/manuel/code/others/goja/internal/inspector/index.go — Added fv.Addr() check for struct values with pointer-receiver ast.Node methods
+

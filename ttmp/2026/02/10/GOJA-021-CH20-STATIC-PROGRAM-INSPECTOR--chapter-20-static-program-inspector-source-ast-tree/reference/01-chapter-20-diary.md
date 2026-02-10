@@ -614,3 +614,55 @@ The change was entirely in `renderSourcePane`: the inner loop now iterates rune-
 ### Technical details
 - Styles used: `cursorStyle = Reverse(true).Bold(true)`, `hlStyle = Background("236").Foreground("117")`, `gutterCursor = Foreground("226").Bold(true)`
 - Verified with ANSI capture: `tmux capture-pane -t inspector -p -e`
+
+## Step 9: Fix walker to discover value-type Identifier fields
+
+The user noticed that `console.log` in the AST tree showed `DotExpression` and `Identifier "console"` but no `Identifier "log"`. Investigation revealed that `DotExpression.Identifier` is stored as `ast.Identifier` (a struct value, not a pointer), and the `Idx0()`/`Idx1()` methods have pointer receivers (`*Identifier`). The reflection-based walker's `fv.Interface().(ast.Node)` check fails on the value because the value type doesn't have the pointer-receiver methods in its method set.
+
+The fix: after failing the value-level interface check, try `fv.Addr().Interface().(ast.Node)` for addressable struct fields. This discovers value-type fields whose pointer type implements `ast.Node`.
+
+### Prompt Context
+
+**User prompt (verbatim):** "the console.log dot expression is not showing the \"log\" part in the AST tree? is it because it's not stored as such?"
+
+**Assistant interpretation:** Investigate why `DotExpression` children are incomplete — is `log` missing from the AST, or is the walker failing to find it?
+
+**Inferred user intent:** The tree should show all structurally meaningful child nodes including value-embedded identifiers.
+
+**Commit (code):** 591402a — "Fix walker to discover struct-value fields with pointer-receiver Node methods"
+
+### What I did
+- Wrote a diagnostic script to inspect `DotExpression` fields via reflection
+- Confirmed: `ast.Identifier` (value) does NOT implement `ast.Node`, but `*ast.Identifier` (pointer) does
+- Added `fv.Addr().Interface().(ast.Node)` check in `childNodes` for addressable struct values
+- Node counts increased: sample.js 30→31, complex.js 163→183
+- Verified in tmux: `DotExpression [86..97]` now shows both `Identifier "console"` and `Identifier "log"`
+
+### Why
+- Go's method set rules: a value type doesn't include pointer-receiver methods, so `Identifier{}` doesn't satisfy `ast.Node` even though `&Identifier{}` does
+
+### What worked
+- The `fv.CanAddr()` + `fv.Addr()` pattern cleanly discovers these fields
+- All existing tests still pass with the higher node counts
+
+### What didn't work
+- N/A
+
+### What I learned
+- This is a classic Go reflection gotcha: `reflect.Value.Interface().(SomeInterface)` fails for struct values when the interface is only satisfied by the pointer type. You must check `CanAddr()` + `Addr()` to get the pointer.
+
+### What was tricky to build
+- The key insight is that reflection's `fv.CanAddr()` returns true for struct fields accessed through a pointer (which they always are in our walker since the parent is `*SomeNodeType`), so `Addr()` is always available for these fields.
+
+### What warrants a second pair of eyes
+- The new code path processes more nodes (20 extra in complex.js). Verify these are all legitimate AST nodes and not internal bookkeeping fields.
+
+### What should be done in the future
+- N/A
+
+### Code review instructions
+- Look at `childNodes` in `internal/inspector/index.go`, search for `fv.CanAddr()`
+- Run tests: `go test ./internal/inspector/ -v -count=1`
+
+### Technical details
+- Go spec: "The method set of a type determines the interfaces that the type implements". For struct type `T`, the method set is methods with receiver `T`. For `*T`, it's methods with receiver `T` or `*T`. Since `Idx0()` has receiver `*Identifier`, only `*Identifier` satisfies `ast.Node`.
