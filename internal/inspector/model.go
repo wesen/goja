@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // FocusPane indicates which pane has focus.
@@ -484,7 +485,7 @@ func (m Model) renderSourcePane(width, height int) string {
 		headerStyle = headerStyle.Background(lipgloss.Color("33"))
 	}
 	headerLine := headerStyle.Render(paneLabel) + strings.Repeat("─", max(0, width-len(paneLabel)))
-	lines = append(lines, truncate(headerLine, width))
+	lines = append(lines, padRight(headerLine, width))
 
 	contentHeight := height - 1 // minus pane header
 	if contentHeight < 1 {
@@ -530,10 +531,10 @@ func (m Model) renderSourcePane(width, height int) string {
 			rendered = cursorStyle.Render(rendered)
 		}
 
-		lines = append(lines, truncate(rendered, width))
+		lines = append(lines, padRight(rendered, width))
 	}
 
-	return lipgloss.NewStyle().Width(width).Render(strings.Join(lines, "\n"))
+	return lipgloss.NewStyle().Width(width).MaxWidth(width).MaxWidth(width).Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) renderTreePane(width, height int) string {
@@ -550,7 +551,7 @@ func (m Model) renderTreePane(width, height int) string {
 		headerStyle = headerStyle.Background(lipgloss.Color("33"))
 	}
 	headerLine := headerStyle.Render(paneLabel) + strings.Repeat("─", max(0, width-len(paneLabel)))
-	lines = append(lines, truncate(headerLine, width))
+	lines = append(lines, padRight(headerLine, width))
 
 	contentHeight := height - 1
 	if contentHeight < 1 {
@@ -558,14 +559,11 @@ func (m Model) renderTreePane(width, height int) string {
 	}
 
 	if m.parseErr != nil {
-		// Show parse error
+		// Show parse error banner
 		errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-		lines = append(lines, errStyle.Render(" Parse Error:"))
-		lines = append(lines, errStyle.Render(fmt.Sprintf(" %v", m.parseErr)))
-		for len(lines) < height {
-			lines = append(lines, "")
-		}
-		return lipgloss.NewStyle().Width(width).Render(strings.Join(lines, "\n"))
+		errMsg := fmt.Sprintf(" ⚠ %v", m.parseErr)
+		lines = append(lines, padRight(errStyle.Render(errMsg), width))
+		contentHeight-- // eat one line for error banner
 	}
 
 	if m.index == nil || len(m.treeVisibleNodes) == 0 {
@@ -573,7 +571,7 @@ func (m Model) renderTreePane(width, height int) string {
 		for len(lines) < height {
 			lines = append(lines, "")
 		}
-		return lipgloss.NewStyle().Width(width).Render(strings.Join(lines, "\n"))
+		return lipgloss.NewStyle().Width(width).MaxWidth(width).Render(strings.Join(lines, "\n"))
 	}
 
 	for i := 0; i < contentHeight; i++ {
@@ -615,10 +613,10 @@ func (m Model) renderTreePane(width, height int) string {
 			line = selStyle.Render(line)
 		}
 
-		lines = append(lines, truncate(line, width))
+		lines = append(lines, padRight(line, width))
 	}
 
-	return lipgloss.NewStyle().Width(width).Render(strings.Join(lines, "\n"))
+	return lipgloss.NewStyle().Width(width).MaxWidth(width).Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) renderStatusBar() string {
@@ -661,17 +659,22 @@ func (m Model) renderHelp() string {
 	return style.Render("Tab:switch pane │ j/k:up/down │ h/l:left/right │ Space:toggle │ Enter:jump │ g/G:top/bottom │ ^D/^U:page │ q:quit")
 }
 
-func truncate(s string, maxWidth int) string {
+// truncateAnsi truncates a string that may contain ANSI escape sequences
+// to the given visible width, preserving escape codes.
+func truncateAnsi(s string, maxWidth int) string {
 	if maxWidth <= 0 {
 		return ""
 	}
-	// Simple truncation - just cut at maxWidth visible chars
-	// For ANSI strings this is approximate but good enough
-	runes := []rune(s)
-	if len(runes) > maxWidth {
-		return string(runes[:maxWidth])
+	return ansi.Truncate(s, maxWidth, "")
+}
+
+// padRight pads a (possibly ANSI-styled) string to exactly the given visible width.
+func padRight(s string, width int) string {
+	w := ansi.StringWidth(s)
+	if w >= width {
+		return truncateAnsi(s, width)
 	}
-	return s
+	return s + strings.Repeat(" ", width-w)
 }
 
 func max(a, b int) int {

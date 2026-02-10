@@ -44,15 +44,32 @@ func BuildIndex(program *ast.Program, src string) *Index {
 
 // walkNode recursively walks an AST node and registers it in the index.
 func (idx *Index) walkNode(n ast.Node, parentID NodeID, depth int) NodeID {
-	if n == nil {
+	if isNilNode(n) {
 		return -1
 	}
 
-	// Guard against zero-range nodes
-	start := int(n.Idx0())
-	end := int(n.Idx1())
-	if start == 0 && end == 0 {
+	// Guard against panics from malformed AST nodes
+	var start, end int
+	panicked := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				panicked = true
+			}
+		}()
+		start = int(n.Idx0())
+		end = int(n.Idx1())
+	}()
+	if panicked || (start == 0 && end == 0) {
 		return -1
+	}
+	// Some parser nodes (e.g. IfStatement) may have Idx0()==0 as a parser artifact;
+	// clamp start to 1 (the minimum valid 1-based offset)
+	if start < 1 {
+		start = 1
+	}
+	if end < start {
+		end = start
 	}
 
 	id := idx.nextID
@@ -336,9 +353,12 @@ func childNodes(n ast.Node) []ast.Node {
 			}
 			fv = fv.Elem()
 		}
+		if fv.Kind() == reflect.Ptr && fv.IsNil() {
+			return
+		}
 
 		if fv.CanInterface() {
-			if node, ok := fv.Interface().(ast.Node); ok {
+			if node, ok := fv.Interface().(ast.Node); ok && !isNilNode(node) {
 				out = append(out, node)
 				return
 			}
@@ -350,7 +370,7 @@ func childNodes(n ast.Node) []ast.Node {
 				return
 			}
 			if fv.CanInterface() {
-				if node, ok := fv.Interface().(ast.Node); ok {
+				if node, ok := fv.Interface().(ast.Node); ok && !isNilNode(node) {
 					out = append(out, node)
 					return
 				}
@@ -374,6 +394,15 @@ func childNodes(n ast.Node) []ast.Node {
 	})
 
 	return dedup(out)
+}
+
+// isNilNode checks if an ast.Node interface value holds a nil pointer.
+func isNilNode(n ast.Node) bool {
+	if n == nil {
+		return true
+	}
+	v := reflect.ValueOf(n)
+	return v.Kind() == reflect.Ptr && v.IsNil()
 }
 
 func dedup(nodes []ast.Node) []ast.Node {
