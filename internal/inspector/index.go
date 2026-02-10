@@ -364,6 +364,18 @@ func childNodes(n ast.Node) []ast.Node {
 			}
 		}
 
+		// Struct value whose pointer receiver implements ast.Node
+		// (e.g. DotExpression.Identifier is ast.Identifier by value, not *ast.Identifier)
+		if fv.Kind() == reflect.Struct && fv.CanAddr() {
+			pv := fv.Addr()
+			if pv.CanInterface() {
+				if node, ok := pv.Interface().(ast.Node); ok && !isNilNode(node) {
+					out = append(out, node)
+					return
+				}
+			}
+		}
+
 		switch fv.Kind() {
 		case reflect.Ptr:
 			if fv.IsNil() {
