@@ -38,14 +38,17 @@ func NewTSParser() (*TSParser, error) {
 	return &TSParser{parser: p, lang: lang}, nil
 }
 
-// Parse parses source, reusing the previous tree for incremental reparsing.
-// Returns a snapshot root TSNode.
+// Parse parses source from scratch. Returns a snapshot root TSNode.
+// Note: we don't use incremental parsing here because the drawer buffer is small
+// and we'd need to track precise byte-level edit positions for tree.Edit().
 func (tp *TSParser) Parse(source []byte) *TSNode {
 	tp.source = source
-	newTree := tp.parser.Parse(source, tp.tree)
+	// Close old tree before parsing fresh (don't pass old tree without Edit info)
 	if tp.tree != nil {
 		tp.tree.Close()
+		tp.tree = nil
 	}
+	newTree := tp.parser.Parse(source, nil)
 	tp.tree = newTree
 	if tp.tree == nil {
 		return nil

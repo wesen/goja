@@ -15,6 +15,7 @@ type FocusPane int
 const (
 	FocusSource FocusPane = iota
 	FocusTree
+	FocusDrawer
 )
 
 // SyncOrigin indicates the source of the last sync event.
@@ -59,6 +60,10 @@ type Model struct {
 	// Highlight-usages state
 	highlightedBinding *BindingRecord // non-nil when usages are highlighted
 	usageHighlights    []NodeID       // all node IDs to highlight for the current binding
+
+	// Bottom drawer
+	drawer     *Drawer
+	drawerOpen bool
 }
 
 // NewModel creates a new inspector model.
@@ -79,6 +84,8 @@ func NewModel(filename, sourceText string, program interface{}, parseErr error, 
 		m.selectedNodeID = index.RootID
 		m.refreshTreeVisible()
 	}
+
+	m.drawer = NewDrawer(index)
 
 	return m
 }
@@ -102,15 +109,38 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Drawer-focused keys
+	if m.focus == FocusDrawer {
+		return m.handleDrawerKey(msg)
+	}
+
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit
 
 	case "tab":
-		if m.focus == FocusSource {
-			m.focus = FocusTree
+		if m.drawerOpen {
+			switch m.focus {
+			case FocusSource:
+				m.focus = FocusTree
+			case FocusTree:
+				m.focus = FocusDrawer
+			case FocusDrawer:
+				m.focus = FocusSource
+			}
 		} else {
-			m.focus = FocusSource
+			if m.focus == FocusSource {
+				m.focus = FocusTree
+			} else {
+				m.focus = FocusSource
+			}
+		}
+		return m, nil
+
+	case "i":
+		if m.focus != FocusDrawer {
+			m.drawerOpen = true
+			m.focus = FocusDrawer
 		}
 		return m, nil
 
@@ -226,11 +256,238 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "esc", "escape":
 		// Clear usage highlights
-		m.clearHighlightUsages()
+		if m.highlightedBinding != nil {
+			m.clearHighlightUsages()
+		}
 		return m, nil
 	}
 
 	return m, nil
+}
+
+// --- Drawer key handling ---
+
+func (m Model) handleDrawerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+
+	switch key {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "q":
+		// In drawer, q types a character (not quit)
+	case "tab":
+		// Tab cycles focus
+		m.focus = FocusSource
+		return m, nil
+	case "esc", "escape":
+		if m.drawer.completionActive {
+			m.drawer.completionActive = false
+		} else {
+			m.drawerOpen = false
+			m.focus = FocusSource
+		}
+		return m, nil
+	case "enter":
+		if m.drawer.completionActive && len(m.drawer.completionItems) > 0 {
+			m.acceptCompletion()
+		} else {
+			m.drawer.InsertNewline()
+			m.drawer.Reparse()
+		}
+		return m, nil
+	case "backspace":
+		m.drawer.DeleteBack()
+		m.drawer.Reparse()
+		m.updateDrawerCompletion()
+		return m, nil
+	case "up":
+		if m.drawer.completionActive {
+			m.drawer.completionIdx--
+			if m.drawer.completionIdx < 0 {
+				m.drawer.completionIdx = len(m.drawer.completionItems) - 1
+			}
+		} else {
+			m.drawer.MoveCursor(-1, 0)
+		}
+		return m, nil
+	case "down":
+		if m.drawer.completionActive {
+			m.drawer.completionIdx++
+			if m.drawer.completionIdx >= len(m.drawer.completionItems) {
+				m.drawer.completionIdx = 0
+			}
+		} else {
+			m.drawer.MoveCursor(1, 0)
+		}
+		return m, nil
+	case "left":
+		m.drawer.MoveCursor(0, -1)
+		m.drawer.completionActive = false
+		return m, nil
+	case "right":
+		m.drawer.MoveCursor(0, 1)
+		m.drawer.completionActive = false
+		return m, nil
+	case "home":
+		m.drawer.MoveHome()
+		return m, nil
+	case "end":
+		m.drawer.MoveEnd()
+		return m, nil
+	case "ctrl+space":
+		m.triggerDrawerCompletion()
+		return m, nil
+	case "ctrl+up":
+		m.drawer.Grow(2)
+		return m, nil
+	case "ctrl+down":
+		m.drawer.Grow(-2)
+		return m, nil
+	case "d":
+		if !m.drawer.completionActive {
+			m.drawerGoToDefinition()
+			return m, nil
+		}
+	case "*":
+		if !m.drawer.completionActive {
+			m.drawerHighlightUsages()
+			return m, nil
+		}
+	}
+
+	// Default: insert character
+	runes := msg.Runes
+	if len(runes) > 0 {
+		for _, r := range runes {
+			m.drawer.InsertChar(r)
+		}
+		m.drawer.Reparse()
+		// Auto-trigger completion on "."
+		if len(runes) == 1 && runes[0] == '.' {
+			m.triggerDrawerCompletion()
+		} else {
+			m.updateDrawerCompletion()
+		}
+	}
+
+	return m, nil
+}
+
+func (m *Model) triggerDrawerCompletion() {
+	if m.drawer == nil || m.drawer.tsRoot == nil {
+		return
+	}
+	ctx := ExtractCompletionContext(m.drawer.tsRoot, m.drawer.Source(), m.drawer.cursorRow, m.drawer.cursorCol)
+	if ctx.Kind == CompletionNone {
+		m.drawer.completionActive = false
+		return
+	}
+	candidates := ResolveCandidates(ctx, m.index)
+	m.drawer.completionCtx = ctx
+	m.drawer.completionItems = candidates
+	m.drawer.completionIdx = 0
+	m.drawer.completionActive = len(candidates) > 0
+}
+
+func (m *Model) updateDrawerCompletion() {
+	if !m.drawer.completionActive {
+		return
+	}
+	// Re-extract context and re-filter
+	m.triggerDrawerCompletion()
+}
+
+func (m *Model) acceptCompletion() {
+	if !m.drawer.completionActive || len(m.drawer.completionItems) == 0 {
+		return
+	}
+	item := m.drawer.completionItems[m.drawer.completionIdx]
+
+	// Delete the partial text already typed
+	partial := m.drawer.completionCtx.PartialText
+	for i := 0; i < len([]rune(partial)); i++ {
+		m.drawer.DeleteBack()
+	}
+
+	// Insert the full label
+	for _, r := range item.Label {
+		m.drawer.InsertChar(r)
+	}
+
+	m.drawer.completionActive = false
+	m.drawer.Reparse()
+}
+
+func (m *Model) drawerGoToDefinition() {
+	if m.drawer == nil || m.drawer.tsRoot == nil || m.index == nil || m.index.Resolution == nil {
+		return
+	}
+
+	// Find identifier at drawer cursor
+	node := m.drawer.tsRoot.NodeAtPosition(m.drawer.cursorRow, m.drawer.cursorCol)
+	if node == nil || (node.Kind != "identifier" && node.Kind != "property_identifier") {
+		return
+	}
+
+	name := node.Text
+	// Look up in file's global scope
+	globalScope := m.index.Resolution.Scopes[m.index.Resolution.RootScopeID]
+	if globalScope == nil {
+		return
+	}
+	binding, ok := globalScope.Bindings[name]
+	if !ok {
+		return
+	}
+
+	// Jump to declaration in source pane
+	declNode := m.index.Nodes[binding.DeclNodeID]
+	if declNode == nil {
+		return
+	}
+	m.sourceCursorLine = declNode.StartLine - 1
+	m.sourceCursorCol = declNode.StartCol - 1
+	m.ensureSourceCursorVisible()
+	m.highlightStart = declNode.Start
+	m.highlightEnd = declNode.End
+	m.selectedNodeID = binding.DeclNodeID
+	m.index.ExpandTo(binding.DeclNodeID)
+	m.refreshTreeVisible()
+	for i, vid := range m.treeVisibleNodes {
+		if vid == binding.DeclNodeID {
+			m.treeSelectedIdx = i
+			break
+		}
+	}
+	m.ensureTreeSelectionVisible()
+}
+
+func (m *Model) drawerHighlightUsages() {
+	if m.drawer == nil || m.drawer.tsRoot == nil || m.index == nil || m.index.Resolution == nil {
+		return
+	}
+
+	node := m.drawer.tsRoot.NodeAtPosition(m.drawer.cursorRow, m.drawer.cursorCol)
+	if node == nil || node.Kind != "identifier" {
+		return
+	}
+
+	name := node.Text
+	globalScope := m.index.Resolution.Scopes[m.index.Resolution.RootScopeID]
+	if globalScope == nil {
+		return
+	}
+	binding, ok := globalScope.Bindings[name]
+	if !ok {
+		return
+	}
+
+	if m.highlightedBinding == binding {
+		m.clearHighlightUsages()
+	} else {
+		m.highlightedBinding = binding
+		m.usageHighlights = binding.AllUsages()
+	}
 }
 
 // --- Source pane methods ---
@@ -519,13 +776,19 @@ func (m Model) View() string {
 		return "Initializing..."
 	}
 
-	// Layout: header, two panes side by side, status, help
+	// Layout: header, two panes side by side, [drawer], status, help
 	headerHeight := 1
 	statusHeight := 1
 	helpHeight := 1
-	contentHeight := m.height - headerHeight - statusHeight - helpHeight
-	if contentHeight < 1 {
-		contentHeight = 1
+	drawerHeight := 0
+	separatorHeight := 0
+	if m.drawerOpen && m.drawer != nil {
+		drawerHeight = m.drawer.height
+		separatorHeight = 1
+	}
+	contentHeight := m.height - headerHeight - statusHeight - helpHeight - drawerHeight - separatorHeight
+	if contentHeight < 3 {
+		contentHeight = 3
 	}
 
 	leftWidth := m.width / 2
@@ -539,6 +802,13 @@ func (m Model) View() string {
 
 	content := lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
 
+	if m.drawerOpen && m.drawer != nil {
+		sepStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+		separator := sepStyle.Render(strings.Repeat("─", m.width))
+		drawerView := m.drawer.Render(m.width, drawerHeight, m.focus == FocusDrawer)
+		return lipgloss.JoinVertical(lipgloss.Left, header, content, separator, drawerView, status, help)
+	}
+
 	return lipgloss.JoinVertical(lipgloss.Left, header, content, status, help)
 }
 
@@ -551,8 +821,11 @@ func (m Model) renderHeader() string {
 		Padding(0, 1)
 
 	focusStr := "SOURCE"
-	if m.focus == FocusTree {
+	switch m.focus {
+	case FocusTree:
 		focusStr = "TREE"
+	case FocusDrawer:
+		focusStr = "DRAWER"
 	}
 
 	title := fmt.Sprintf("File: %s", m.filename)
@@ -856,7 +1129,11 @@ func (m Model) renderStatusBar() string {
 		parts = append(parts, fmt.Sprintf("★ %d usages of '%s'", len(m.usageHighlights), m.highlightedBinding.Name))
 	}
 
-	parts = append(parts, fmt.Sprintf("cursor: %d:%d", m.sourceCursorLine+1, m.sourceCursorCol+1))
+	if m.focus == FocusDrawer && m.drawer != nil {
+		parts = append(parts, m.drawer.CursorInfo())
+	} else {
+		parts = append(parts, fmt.Sprintf("cursor: %d:%d", m.sourceCursorLine+1, m.sourceCursorCol+1))
+	}
 
 	return style.Render(strings.Join(parts, " │ "))
 }
@@ -867,7 +1144,10 @@ func (m Model) renderHelp() string {
 		Width(m.width).
 		Padding(0, 1)
 
-	return style.Render("Tab:pane │ j/k:move │ h/l:left/right │ Space:toggle │ Enter:jump │ d:go-to-def │ *:usages │ Esc:clear │ q:quit")
+	if m.focus == FocusDrawer {
+		return style.Render("Tab:pane │ type:edit │ .:complete │ Ctrl+Space:complete │ Enter/↑/↓:popup │ d:go-to-def │ *:usages │ Esc:close │ Ctrl+↑/↓:resize")
+	}
+	return style.Render("Tab:pane │ i:drawer │ j/k:move │ h/l:left/right │ Space:toggle │ Enter:jump │ d:go-to-def │ *:usages │ Esc:clear │ q:quit")
 }
 
 // truncateAnsi truncates a string that may contain ANSI escape sequences
