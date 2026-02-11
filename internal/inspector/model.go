@@ -144,6 +144,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case "y":
+		// Yank selected node's source text to drawer
+		if m.index != nil && m.focus != FocusDrawer {
+			m.yankToDrawer()
+		}
+		return m, nil
+
 	case "j", "down":
 		if m.focus == FocusSource {
 			m.sourceMoveCursor(1, 0)
@@ -334,7 +341,7 @@ func (m Model) handleDrawerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "end":
 		m.drawer.MoveEnd()
 		return m, nil
-	case "ctrl+space":
+	case "ctrl+space", "ctrl+@", "ctrl+n":
 		m.triggerDrawerCompletion()
 		return m, nil
 	case "ctrl+up":
@@ -343,16 +350,12 @@ func (m Model) handleDrawerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+down":
 		m.drawer.Grow(-2)
 		return m, nil
-	case "d":
-		if !m.drawer.completionActive {
-			m.drawerGoToDefinition()
-			return m, nil
-		}
-	case "*":
-		if !m.drawer.completionActive {
-			m.drawerHighlightUsages()
-			return m, nil
-		}
+	case "ctrl+d":
+		m.drawerGoToDefinition()
+		return m, nil
+	case "ctrl+g":
+		m.drawerHighlightUsages()
+		return m, nil
 	}
 
 	// Default: insert character
@@ -382,7 +385,7 @@ func (m *Model) triggerDrawerCompletion() {
 		m.drawer.completionActive = false
 		return
 	}
-	candidates := ResolveCandidates(ctx, m.index)
+	candidates := ResolveCandidates(ctx, m.index, m.drawer.tsRoot)
 	m.drawer.completionCtx = ctx
 	m.drawer.completionItems = candidates
 	m.drawer.completionIdx = 0
@@ -418,26 +421,67 @@ func (m *Model) acceptCompletion() {
 	m.drawer.Reparse()
 }
 
+func (m *Model) yankToDrawer() {
+	if m.index == nil || m.drawer == nil {
+		return
+	}
+	node := m.index.Nodes[m.selectedNodeID]
+	if node == nil {
+		return
+	}
+	// Extract source text for the selected node
+	startIdx := int(node.Start) - 1 // 1-based to 0-based
+	endIdx := int(node.End) - 1
+	if startIdx < 0 {
+		startIdx = 0
+	}
+	src := m.index.src
+	if endIdx > len(src) {
+		endIdx = len(src)
+	}
+	text := src[startIdx:endIdx]
+
+	// Insert into drawer at cursor
+	for _, ch := range string(text) {
+		if ch == '\n' {
+			m.drawer.InsertNewline()
+		} else {
+			m.drawer.InsertChar(ch)
+		}
+	}
+	m.drawer.Reparse()
+	m.drawerOpen = true
+}
+
 func (m *Model) drawerGoToDefinition() {
 	if m.drawer == nil || m.drawer.tsRoot == nil || m.index == nil || m.index.Resolution == nil {
 		return
 	}
 
-	// Find identifier at drawer cursor
-	node := m.drawer.tsRoot.NodeAtPosition(m.drawer.cursorRow, m.drawer.cursorCol)
-	if node == nil || (node.Kind != "identifier" && node.Kind != "property_identifier") {
+	// Find identifier at drawer cursor (try cursor pos and cursor-1)
+	var node *TSNode
+	for _, col := range []int{m.drawer.cursorCol, m.drawer.cursorCol - 1} {
+		if col < 0 {
+			continue
+		}
+		n := m.drawer.tsRoot.NodeAtPosition(m.drawer.cursorRow, col)
+		if n != nil && (n.Kind == "identifier" || n.Kind == "property_identifier") {
+			node = n
+			break
+		}
+	}
+	if node == nil {
 		return
 	}
 
 	name := node.Text
-	// Look up in file's global scope
-	globalScope := m.index.Resolution.Scopes[m.index.Resolution.RootScopeID]
-	if globalScope == nil {
-		return
-	}
-	binding, ok := globalScope.Bindings[name]
-	if !ok {
-		return
+	// Look up in ALL scopes (not just global)
+	var binding *BindingRecord
+	for _, scope := range m.index.Resolution.Scopes {
+		if b, ok := scope.Bindings[name]; ok {
+			binding = b
+			break
+		}
 	}
 
 	// Jump to declaration in source pane
@@ -467,19 +511,28 @@ func (m *Model) drawerHighlightUsages() {
 		return
 	}
 
-	node := m.drawer.tsRoot.NodeAtPosition(m.drawer.cursorRow, m.drawer.cursorCol)
-	if node == nil || node.Kind != "identifier" {
+	var node *TSNode
+	for _, col := range []int{m.drawer.cursorCol, m.drawer.cursorCol - 1} {
+		if col < 0 {
+			continue
+		}
+		n := m.drawer.tsRoot.NodeAtPosition(m.drawer.cursorRow, col)
+		if n != nil && n.Kind == "identifier" {
+			node = n
+			break
+		}
+	}
+	if node == nil {
 		return
 	}
 
 	name := node.Text
-	globalScope := m.index.Resolution.Scopes[m.index.Resolution.RootScopeID]
-	if globalScope == nil {
-		return
-	}
-	binding, ok := globalScope.Bindings[name]
-	if !ok {
-		return
+	var binding *BindingRecord
+	for _, scope := range m.index.Resolution.Scopes {
+		if b, ok := scope.Bindings[name]; ok {
+			binding = b
+			break
+		}
 	}
 
 	if m.highlightedBinding == binding {
@@ -1145,7 +1198,7 @@ func (m Model) renderHelp() string {
 		Padding(0, 1)
 
 	if m.focus == FocusDrawer {
-		return style.Render("Tab:pane │ type:edit │ .:complete │ Ctrl+Space:complete │ Enter/↑/↓:popup │ d:go-to-def │ *:usages │ Esc:close │ Ctrl+↑/↓:resize")
+		return style.Render("Tab:pane │ .:complete │ C-n:complete │ ↑/↓/Enter:popup │ C-d:go-to-def │ C-g:usages │ Esc:close │ C-↑/↓:resize")
 	}
 	return style.Render("Tab:pane │ i:drawer │ j/k:move │ h/l:left/right │ Space:toggle │ Enter:jump │ d:go-to-def │ *:usages │ Esc:clear │ q:quit")
 }

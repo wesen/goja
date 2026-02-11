@@ -292,7 +292,8 @@ var builtinPrototypes = map[string][]CompletionCandidate{
 }
 
 // ResolveCandidates generates completion candidates for a given context.
-func ResolveCandidates(ctx CompletionContext, gojaIndex *Index) []CompletionCandidate {
+// drawerRoot is optional — if provided, drawer-local bindings are included.
+func ResolveCandidates(ctx CompletionContext, gojaIndex *Index, drawerRoot ...*TSNode) []CompletionCandidate {
 	if ctx.Kind == CompletionNone {
 		return nil
 	}
@@ -304,6 +305,12 @@ func ResolveCandidates(ctx CompletionContext, gojaIndex *Index) []CompletionCand
 		candidates = resolvePropertyCandidates(ctx, gojaIndex)
 	case CompletionIdentifier:
 		candidates = resolveIdentifierCandidates(ctx, gojaIndex)
+	}
+
+	// Add drawer-local bindings if available
+	if len(drawerRoot) > 0 && drawerRoot[0] != nil {
+		drawerBindings := ExtractDrawerBindings(drawerRoot[0])
+		candidates = append(candidates, drawerBindings...)
 	}
 
 	// Filter by partial text
@@ -384,6 +391,57 @@ func resolveIdentifierCandidates(ctx CompletionContext, gojaIndex *Index) []Comp
 	}
 
 	return candidates
+}
+
+// ExtractDrawerBindings scans a tree-sitter CST for declarations and returns
+// candidate names. This provides completion for variables defined in the drawer itself.
+func ExtractDrawerBindings(root *TSNode) []CompletionCandidate {
+	if root == nil {
+		return nil
+	}
+	var candidates []CompletionCandidate
+	seen := make(map[string]bool)
+	extractBindingsRecursive(root, &candidates, seen)
+	return candidates
+}
+
+func extractBindingsRecursive(n *TSNode, out *[]CompletionCandidate, seen map[string]bool) {
+	if n == nil {
+		return
+	}
+
+	// Look for variable_declarator children (inside lexical_declaration or variable_declaration)
+	if n.Kind == "variable_declarator" {
+		// First child is usually the identifier name
+		for _, child := range n.Children {
+			if child.Kind == "identifier" && child.Text != "" && !seen[child.Text] {
+				seen[child.Text] = true
+				*out = append(*out, CompletionCandidate{
+					Label:  child.Text,
+					Kind:   CandidateVariable,
+					Detail: "drawer local",
+				})
+			}
+		}
+	}
+
+	// Look for function_declaration
+	if n.Kind == "function_declaration" {
+		for _, child := range n.Children {
+			if child.Kind == "identifier" && child.Text != "" && !seen[child.Text] {
+				seen[child.Text] = true
+				*out = append(*out, CompletionCandidate{
+					Label:  child.Text,
+					Kind:   CandidateFunction,
+					Detail: "drawer local",
+				})
+			}
+		}
+	}
+
+	for _, child := range n.Children {
+		extractBindingsRecursive(child, out, seen)
+	}
 }
 
 // extractObjectPropertiesFromBinding extracts property names from the initializer

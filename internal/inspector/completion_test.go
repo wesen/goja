@@ -134,6 +134,64 @@ func TestResolveCandidatesWithIndex(t *testing.T) {
 	}
 }
 
+func TestDrawerLocalBindings(t *testing.T) {
+	p, err := NewTSParser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	src := []byte("const x = 1;\nlet y = 2;\nfunction foo() {}\n")
+	root := p.Parse(src)
+	bindings := ExtractDrawerBindings(root)
+	t.Logf("Drawer bindings: %d", len(bindings))
+	for _, b := range bindings {
+		t.Logf("  %s %s (%s)", b.Kind.Icon(), b.Label, b.Detail)
+	}
+
+	found := map[string]bool{}
+	for _, b := range bindings {
+		found[b.Label] = true
+	}
+	if !found["x"] {
+		t.Error("expected 'x'")
+	}
+	if !found["y"] {
+		t.Error("expected 'y'")
+	}
+	if !found["foo"] {
+		t.Error("expected 'foo'")
+	}
+}
+
+func TestIdentifierCompletionWithDrawerLocals(t *testing.T) {
+	p, err := NewTSParser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	src := []byte("const myVar = 42;\nmy")
+	root := p.Parse(src)
+	ctx := ExtractCompletionContext(root, src, 1, 2)
+	if ctx.Kind != CompletionIdentifier {
+		t.Fatalf("expected CompletionIdentifier, got %d", ctx.Kind)
+	}
+
+	candidates := ResolveCandidates(ctx, nil, root)
+	t.Logf("Candidates for 'my': %d", len(candidates))
+	foundMyVar := false
+	for _, c := range candidates {
+		t.Logf("  %s %s (%s)", c.Kind.Icon(), c.Label, c.Detail)
+		if c.Label == "myVar" {
+			foundMyVar = true
+		}
+	}
+	if !foundMyVar {
+		t.Error("expected 'myVar' from drawer-local bindings")
+	}
+}
+
 func TestExtractContextNone(t *testing.T) {
 	p, err := NewTSParser()
 	if err != nil {
