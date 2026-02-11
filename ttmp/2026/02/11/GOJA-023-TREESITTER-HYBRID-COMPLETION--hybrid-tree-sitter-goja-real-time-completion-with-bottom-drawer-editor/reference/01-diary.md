@@ -115,3 +115,126 @@ The implementation plan covers 6 components across 3 new files and 2 modified fi
 - Architecture: 6 components (TSParser, CompletionContextExtractor, CandidateGenerator, Drawer, ScopeBridge, ModelIntegration)
 - Implementation: 3 new files (`treesitter.go`, `completion.go`, `drawer.go`) + 2 modified (`model.go`, `main.go`)
 - 20 tasks across 4 phases
+
+---
+
+## Step 2: Implementation — Tree-sitter Wrapper + Drawer + Completion Engine
+
+### Prompt Context
+
+**User prompt:** Implement GOJA-023 tasks one by one, keeping a diary and committing to git.
+
+**Commits:**
+- `71ab3ff` — tree-sitter wrapper (treesitter.go + 5 tests)
+- `c86b9c3` — drawer editor + completion engine (drawer.go, completion.go, model.go wiring, 8 tests)
+
+### What I did
+
+**Task 2: Add tree-sitter Go deps.** Added `github.com/tree-sitter/go-tree-sitter` v0.25.0 and `github.com/tree-sitter/tree-sitter-javascript` v0.25.0 to go.mod. Verified CGO build works: `CGO_ENABLED=1 GOCACHE=/tmp/go-build-cache go build ./...`
+
+**Task 3: Build treesitter.go (~150 lines).** Created `internal/inspector/treesitter.go` with:
+- `TSNode` struct: owning snapshot of tree-sitter CST nodes (Kind, Text, StartRow/Col, EndRow/Col, IsError, IsMissing, Children)
+- `TSParser` struct: wraps `tree_sitter.Parser`, manages tree lifecycle
+- `NewTSParser()`: creates parser configured for JavaScript
+- `Parse()`: parses source, returns `*TSNode` snapshot tree
+- `snapshotNode()`: recursively converts `*tree_sitter.Node` → `*TSNode` (max depth 64)
+- `NodeAtPosition()`: finds deepest node containing (row, col)
+- `HasError()`: recursive error check
+- `nodeContains()`: position containment check (exclusive end)
+- 5 tests: Parse, Incremental, ErrorRecovery, Snapshot, NodeAtPosition — all pass
+
+**Task 4: Build drawer.go (~280 lines).** Created `internal/inspector/drawer.go` with:
+- `Drawer` struct: line buffer, cursor (row/col), scroll, dimensions, tree-sitter parser + CST root, goja index reference, completion state
+- `NewDrawer()`: initializes with TSParser and goja Index
+- Editor ops: `InsertChar`, `InsertNewline`, `DeleteBack`, `MoveCursor`, `MoveHome`, `MoveEnd`
+- `Source()`: returns buffer as `[]byte`
+- `Reparse()`: triggers tree-sitter parse of buffer content
+- `Grow()`: resize drawer height (Ctrl+Up/Down)
+- `Render()`: two-column layout — left=editor with gutter/cursor, right=CST tree
+- `renderCompletionPopup()`: overlays completion items on editor lines
+- `CursorInfo()`: status bar text with cursor pos, ts status, node-at-cursor, completion count
+- 2 tests: completion flow (console. → 6 candidates), go-to-definition (greeting → decl at 1:7)
+
+**Tasks 5-6: Build completion.go (~450 lines) and wire into model.go.** Created `internal/inspector/completion.go` with:
+- `CompletionKind`: None, Property, Identifier, Argument
+- `CompletionContext`: what's at the cursor (kind, base expr, partial text)
+- `CompletionCandidate`: label, kind (Property/Method/Variable/Function/Keyword), detail, icon
+- `ExtractCompletionContext()`: analyzes TSNode tree at cursor position
+  - **Cursor-1 fallback**: cursor is often one past the last typed char; tries both col and col-1
+  - Case 1: `property_identifier` inside `member_expression` → CompletionProperty with partial text
+  - Case 2: ERROR node with trailing dot → CompletionProperty (the key case for `obj.`)
+  - Case 3: bare `identifier` → CompletionIdentifier
+- `ResolveCandidates()`: generates completion items
+  - Builtin prototypes: console (log, error, warn...), Math, JSON, Object, Array, String
+  - Scope bridge: looks up base expression in goja's global scope, extracts object properties from ObjectLiteral initializers
+  - Identifier completion: all bindings from global scope + well-known globals
+  - Prefix filtering on partial text
+- 6 tests: PropertyDot, PropertyPartial, Identifier, ChainDot, WithIndex, None — all pass
+
+**Model.go changes:**
+- Added `FocusDrawer` to focus enum
+- Added `drawer` and `drawerOpen` fields to Model
+- Tab cycles 3 panes when drawer is open
+- `i` key opens drawer and focuses it
+- `handleDrawerKey()`: full editor keybindings (type, backspace, arrows, Home/End, Ctrl+Up/Down resize)
+- Auto-trigger completion on `.`; manual trigger on Ctrl+Space
+- Completion popup navigation with Up/Down, accept with Enter
+- `acceptCompletion()`: deletes partial text, inserts full label
+- `drawerGoToDefinition()`: finds identifier at drawer cursor → looks up in goja scope → jumps source pane
+- `drawerHighlightUsages()`: toggles usage highlights from drawer cursor
+- Drawer rendered below main content with separator line
+- Status bar shows drawer cursor info when focused
+- Help bar shows drawer-specific keybindings
+
+### What worked
+- The hybrid architecture is clean: tree-sitter handles edit tolerance, goja provides semantic depth
+- Completion for `console.` produces 6 accurate method suggestions
+- Completion for user-defined objects works: `const obj = {foo: 1, bar: 2}; obj.` → foo, bar + Object methods
+- Partial text filtering works: `console.lo` → just `log`
+- Chain completion works: `[1,2,3].filter(x => x > 1).` extracts the full expression from ERROR node
+- Go-to-definition from drawer to source pane works (tested with `greeting` → decl at line 1)
+- The TSNode snapshot pattern works — old snapshots survive reparse
+
+### What didn't work
+
+**Incremental parse corruption.** The original `Parse()` passed `tp.tree` (old tree) to `parser.Parse()` for incremental reuse. Without calling `tree.Edit()` first to describe what bytes changed, tree-sitter reused stale byte offsets — each character became a separate `expression_statement` instead of accumulating into `console`. **Fix:** Don't reuse old tree; parse from scratch each time. For a small drawer buffer (< few KB), this is fine (<0.1ms per parse).
+
+**Cursor-at-end-of-ERROR.** After typing `console.`, cursor is at col=8 but the ERROR node spans [0:0..0:8) (exclusive end). `nodeContains` returns false at col=8. Completion context extraction returned `CompletionNone`. **Fix:** Try `cursorCol - 1` as fallback position — this finds the dot inside the ERROR node.
+
+### What I learned
+- tree-sitter's incremental parsing API (`parser.Parse(source, oldTree)`) requires `tree.Edit()` calls to describe edits. Without them, the old tree's byte ranges mislead the parser. For small buffers, it's simpler to parse from scratch.
+- Bubbletea's value-receiver pattern means you return the modified `m` value. Since `drawer` is a pointer field (`*Drawer`), mutations to the Drawer struct are visible through any copy of Model.
+- tree-sitter `msg.Runes` contains the typed rune for printable characters like `.`. The key string is also `"."`.
+- Completion popup overlay needs to replace lines in the already-rendered editor pane — not append below, since the drawer has a fixed height.
+
+### What was tricky to build
+- Debugging the incremental parse corruption required adding file-based logging (`/tmp/inspector_debug.log`) since the TUI captures stdout. The debug showed 7 `expression_statement` children instead of 1 `ERROR` — a clear sign of stale tree reuse.
+- The cursor-1 fallback for completion context detection was subtle: the cursor is logically "after" the dot, but the ERROR node's range is exclusive-end, so the dot's column (7) is inside but the cursor's column (8) is outside.
+
+### What warrants a second pair of eyes
+- The `extractObjectPropertiesFromBinding` function walks goja's AST to find property names from ObjectLiteral initializers. This only works for simple `const obj = {k: v}` patterns. Computed properties, `Object.assign`, prototype modifications are not handled.
+- The scope bridge only looks at the global scope. Drawer code is treated as global-scope code, which won't resolve function-local bindings.
+- Completion popup rendering overlays lines in the editor pane. If the popup extends past the visible editor area, items may be clipped.
+
+### What should be done in the future
+- Tasks 13-17 (Phase 3-4): Cross-pane go-to-def from drawer, highlight-usages sync, identifier completion, resize handling, status bar integration
+- Consider adding argument completion (function signatures)
+- Consider tracking drawer edits for proper incremental tree-sitter parsing (call `tree.Edit()`)
+
+### Test results (all 33 pass)
+```
+TestExtractContextPropertyDot      — console. → 6 candidates (log, error, warn, info, debug, table)
+TestExtractContextPropertyPartial  — console.lo → 1 candidate (log)
+TestExtractContextIdentifier       — con → CompletionIdentifier partial="con"
+TestExtractContextChainDot         — [1,2,3].filter(x=>x>1). → CompletionProperty base=call_expression
+TestResolveCandidatesWithIndex     — obj. (const obj = {foo,bar}) → foo, bar + Object methods
+TestExtractContextNone             — 42 → CompletionNone
+TestDrawerCompletionFlow           — console. via drawer → 6 candidates
+TestDrawerGoToDefinition           — greeting → decl at 1:7
+TestTSParserParse                  — const x = 1 → program/lexical_declaration
+TestTSParserIncremental            — sequential parses → correct children
+TestTSParserErrorRecovery          — a. → ERROR{identifier, .}
+TestTSNodeSnapshot                 — old snapshot survives reparse
+TestTSNodeAtPosition               — obj.foo → property_identifier at 1:5
++ 20 existing tests from GOJA-021 (index, resolve)
+```
