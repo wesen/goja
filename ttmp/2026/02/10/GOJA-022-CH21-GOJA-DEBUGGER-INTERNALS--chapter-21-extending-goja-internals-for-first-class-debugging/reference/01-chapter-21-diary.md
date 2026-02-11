@@ -341,3 +341,93 @@ This step finalizes operational quality: file relations, frontmatter checks, doc
   - `remarquee upload bundle --dry-run ttmp/.../index.md ttmp/.../design-doc/01-chapter-21-deep-analysis-what-it-takes-to-build-first-class-debugging-in-goja.md ttmp/.../reference/01-chapter-21-diary.md ttmp/.../tasks.md ttmp/.../changelog.md --name "GOJA-022 Chapter 21 Debugger Internals" --remote-dir "/ai/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS" --toc-depth 2`
   - `remarquee upload bundle ttmp/... --name "GOJA-022 Chapter 21 Debugger Internals" --remote-dir "/ai/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS" --toc-depth 2`
   - `remarquee cloud ls /ai/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS --long --non-interactive`
+
+## Step 5: Add exhaustive Runtime API atlas chapter and re-upload
+
+This step added a new chapter document in the same ticket with an exhaustive rundown of `Runtime` public APIs and related public object APIs reachable from runtime values, framed for introspection and hook-driven instrumentation.
+
+The chapter was written as a practical API atlas rather than a prose overview, including method inventories, capability boundaries, and composition strategies with hook mechanisms.
+
+### Prompt Context
+
+**User prompt (verbatim):** "Give me a run down of all the Runtime offerings for the public API, including what other objects offer as public APIs that I can get from the Runtime, with the view of being able to introspect the runtime, if i had a hook mechanism that allowed me to dig deeper / instrument the execution, see : https://github.com/dop251/goja/pull/697
+
+Create a new chapter document to this ticket and upload it to remarkable when done. Be exhaustive."
+
+**Assistant interpretation:** Create a second chapter doc in GOJA-022 that comprehensively catalogs goja public APIs relevant to runtime introspection and hook-based instrumentation, then upload updated artifacts to reMarkable.
+
+**Inferred user intent:** Obtain a complete API reference chapter that can directly guide debugger/introspection tool implementation decisions.
+
+**Commit (code):** N/A
+
+### What I did
+
+- Added design doc:
+  - `design-doc/02-chapter-22-runtime-api-atlas-for-introspection-and-hook-driven-instrumentation.md`
+- Gathered exhaustive API inventory via source scans:
+  - all exported `Runtime` methods across files,
+  - object wrapper public methods (`Object`, `Promise`, `Proxy`, `ArrayBuffer`, etc.),
+  - top-level package helpers (`Parse`, `CompileAST`, `AssertFunction`, etc.),
+  - global JS reflective surfaces available via runtime.
+- Wrote chapter content with:
+  - full API categorization,
+  - introspection relevance notes,
+  - current-vs-hook-enhanced capability mapping,
+  - practical architecture patterns.
+
+### Why
+
+- Existing Chapter 21 focused internals changes. This new request required public API atlas coverage and exhaustive enumeration.
+
+### What worked
+
+- Source-driven API extraction provided reliable method inventory.
+- Chapter doc now complements Chapter 21 by bridging public API usage to debugger design.
+- Bundle upload with both chapters succeeded and remote listing showed both generated PDFs.
+
+### What didn't work
+
+- Attempt to use `go doc github.com/dop251/goja` failed in sandbox due network/proxy restrictions; switched to direct source scanning with `rg`/`sed`.
+- First non-forced upload rerun returned:
+  - `SKIP: GOJA-022 Chapter 21+22 Debugger and Runtime API Atlas already exists ...`
+- Sandbox cloud listing failed due DNS/network restrictions and required network-enabled rerun.
+
+### What I learned
+
+- Direct source scanning is more deterministic than `go doc` in sandboxed/no-network environments.
+
+### What was tricky to build
+
+- Keeping the rundown exhaustive while still organized for implementation use.
+
+### What warrants a second pair of eyes
+
+- Confirming future goja changes do not add new runtime methods not reflected in this atlas.
+
+### What should be done in the future
+
+- Optionally add a small script to auto-generate API inventory deltas per goja version.
+
+### Code review instructions
+
+- Review new chapter document:
+  - `ttmp/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS--chapter-21-extending-goja-internals-for-first-class-debugging/design-doc/02-chapter-22-runtime-api-atlas-for-introspection-and-hook-driven-instrumentation.md`
+- Verify sections include:
+  - runtime method inventory,
+  - object wrapper API inventory,
+  - JS global reflection coverage,
+  - hook/instrumentation capability boundaries.
+
+### Technical details
+
+- Representative inventory commands:
+  - `rg -n "^func \(r \*Runtime\) [A-Z]" -- *.go`
+  - `rg -n "^func \([a-z]+ \*Object\) [A-Z]" -- *.go`
+  - `rg -n "^func \([a-z]+ \*Promise\) [A-Z]|^func \([a-z]+ Proxy\) [A-Z]|^func \([a-z]+ ArrayBuffer\) [A-Z]" -- *.go`
+- Upload and verification commands:
+  - `remarquee upload bundle --dry-run ttmp/.../index.md ttmp/.../design-doc/01-chapter-21-deep-analysis-what-it-takes-to-build-first-class-debugging-in-goja.md ttmp/.../design-doc/02-chapter-22-runtime-api-atlas-for-introspection-and-hook-driven-instrumentation.md ttmp/.../reference/01-chapter-21-diary.md ttmp/.../tasks.md ttmp/.../changelog.md --name "GOJA-022 Chapter 21+22 Debugger and Runtime API Atlas" --remote-dir "/ai/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS" --toc-depth 2`
+  - `remarquee upload bundle ttmp/.../index.md ttmp/.../design-doc/01-chapter-21-deep-analysis-what-it-takes-to-build-first-class-debugging-in-goja.md ttmp/.../design-doc/02-chapter-22-runtime-api-atlas-for-introspection-and-hook-driven-instrumentation.md ttmp/.../reference/01-chapter-21-diary.md ttmp/.../tasks.md ttmp/.../changelog.md --name "GOJA-022 Chapter 21+22 Debugger and Runtime API Atlas" --remote-dir "/ai/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS" --toc-depth 2 --force`
+  - `remarquee cloud ls /ai/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS --long --non-interactive`
+  - Listing result included:
+    - `[f] GOJA-022 Chapter 21 Debugger Internals`
+    - `[f] GOJA-022 Chapter 21+22 Debugger and Runtime API Atlas` (appears twice)

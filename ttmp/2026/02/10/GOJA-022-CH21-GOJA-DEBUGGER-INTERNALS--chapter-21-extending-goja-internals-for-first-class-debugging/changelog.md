@@ -28,3 +28,20 @@
   - Document: `GOJA-022 Chapter 21 Debugger Internals`
   - Remote path: `/ai/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS`
   - Cloud listing verified.
+- Added second chapter document:
+  - `design-doc/02-chapter-22-runtime-api-atlas-for-introspection-and-hook-driven-instrumentation.md`
+- Chapter 22 contents include:
+  - exhaustive Runtime method inventory across files,
+  - public API rundown for runtime-obtained objects (`Object`, `Promise`, `Proxy`, `ArrayBuffer`, `StackFrame`, `Exception`, etc.),
+  - top-level package helper coverage (`Parse`, `CompileAST`, `AssertFunction`, value helpers),
+  - JS global reflection surface mapping and hook-oriented introspection capability analysis.
+- Added relations for Chapter 22 doc to runtime/value/object/proxy/promise/dynamic/typedarray sources.
+- Uploaded refreshed ticket bundle including Chapters 21 and 22 to reMarkable:
+  - Document: `GOJA-022 Chapter 21+22 Debugger and Runtime API Atlas`
+  - Remote path: `/ai/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS`
+- Verified remote listing contains both chapter exports:
+  - `GOJA-022 Chapter 21 Debugger Internals`
+  - `GOJA-022 Chapter 21+22 Debugger and Runtime API Atlas`
+- Re-ran Chapter 21+22 upload with `--force` after an initial `SKIP` on existing name.
+- Latest cloud listing now shows duplicate entries for:
+  - `GOJA-022 Chapter 21+22 Debugger and Runtime API Atlas`

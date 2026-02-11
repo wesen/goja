@@ -85,3 +85,12 @@ Step 10: Scope resolver + go-to-definition + highlight-usages — full scope ana
 - /home/manuel/code/others/goja/internal/inspector/resolve.go — Two-pass scope resolver: declarations→references
 - /home/manuel/code/others/goja/internal/inspector/resolve_test.go — 10 scope resolution tests covering all binding kinds
 
+
+## 2026-02-10
+
+Step 11: Technical book written (25 chapters + 4 appendices, 2,237 lines), uploaded to reMarkable (commit fa4a268)
+
+### Related Files
+
+- /home/manuel/code/others/goja/ttmp/2026/02/10/GOJA-021-CH20-STATIC-PROGRAM-INSPECTOR--chapter-20-static-program-inspector-source-ast-tree/reference/02-technical-book-building-a-tui-ast-inspector-for-goja.md — Complete technical book covering architecture
+

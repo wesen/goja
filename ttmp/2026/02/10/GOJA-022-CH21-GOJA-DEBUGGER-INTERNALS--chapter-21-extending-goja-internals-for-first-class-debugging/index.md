@@ -13,6 +13,8 @@ Owners: []
 RelatedFiles:
     - Path: ttmp/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS--chapter-21-extending-goja-internals-for-first-class-debugging/design-doc/01-chapter-21-deep-analysis-what-it-takes-to-build-first-class-debugging-in-goja.md
       Note: Primary deep analysis artifact
+    - Path: ttmp/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS--chapter-21-extending-goja-internals-for-first-class-debugging/design-doc/02-chapter-22-runtime-api-atlas-for-introspection-and-hook-driven-instrumentation.md
+      Note: New exhaustive Runtime API atlas chapter for introspection and hooks
     - Path: ttmp/2026/02/10/GOJA-022-CH21-GOJA-DEBUGGER-INTERNALS--chapter-21-extending-goja-internals-for-first-class-debugging/reference/01-chapter-21-diary.md
       Note: Detailed implementation diary
     - Path: vm.go
@@ -23,6 +25,7 @@ LastUpdated: 2026-02-10T15:47:00-05:00
 WhatFor: Track deep analysis and implementation planning work for adding first-class debugger capabilities to goja internals.
 WhenToUse: Use when designing or implementing breakpoint, stepping, pause/resume, frame/locals inspection, and debugger API support in goja.
 ---
+
 
 
 # Chapter 21: Extending goja Internals for First-Class Debugging
@@ -42,6 +45,7 @@ The core artifact proposes concrete runtime/compiler/vm changes for:
 ## Key Links
 
 - Main design document: `design-doc/01-chapter-21-deep-analysis-what-it-takes-to-build-first-class-debugging-in-goja.md`
+- Runtime API atlas: `design-doc/02-chapter-22-runtime-api-atlas-for-introspection-and-hook-driven-instrumentation.md`
 - Implementation diary: `reference/01-chapter-21-diary.md`
 - Task checklist: `tasks.md`
 - Change log: `changelog.md`
