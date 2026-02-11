@@ -52,7 +52,9 @@ The implementation plan covers 6 components across 3 new files and 2 modified fi
 
 **Inferred user intent:** Make the inspector interactive — not just a browser but a coding environment where new code benefits from the static analysis of the existing file.
 
-**Commit (docs):** (pending — will commit after upload)
+**Commit (docs):** 41574ec — "GOJA-023: Implementation plan for hybrid tree-sitter/goja completion engine"
+
+**reMarkable upload:** `/ai/2026/02/11/GOJA-023-TREESITTER-HYBRID-COMPLETION/GOJA-023 Hybrid tree-sitter Completion Engine — Implementation Plan.pdf`
 
 ### What I did
 - Created ticket GOJA-023-TREESITTER-HYBRID-COMPLETION
