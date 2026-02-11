@@ -1,7 +1,7 @@
 ---
 Title: Hybrid tree-sitter/goja real-time completion with bottom-drawer editor
 Ticket: GOJA-023-TREESITTER-HYBRID-COMPLETION
-Status: active
+Status: complete
 Topics:
     - go
     - vm
@@ -23,10 +23,11 @@ RelatedFiles:
       Note: Scope resolver — provides binding lookups for completion candidates
 ExternalSources: []
 Summary: ""
-LastUpdated: 2026-02-11T16:18:40.15609922-05:00
+LastUpdated: 2026-02-11T16:57:06.840517-05:00
 WhatFor: ""
 WhenToUse: ""
 ---
+
 
 
 # Hybrid tree-sitter/goja real-time completion with bottom-drawer editor

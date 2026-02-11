@@ -221,7 +221,49 @@ The implementation plan covers 6 components across 3 new files and 2 modified fi
 - Consider adding argument completion (function signatures)
 - Consider tracking drawer edits for proper incremental tree-sitter parsing (call `tree.Edit()`)
 
-### Test results (all 33 pass)
+---
+
+## Step 3: Polish — Drawer-local Bindings, Yank, Keybind Fixes
+
+### Prompt Context
+
+Continuation of implementation. Focused on tasks 13-17, 20-21.
+
+**Commit:** `c679c6f` — "Drawer polish: local bindings, yank-to-drawer, scope-wide go-to-def, keybind fixes"
+
+### What I did
+
+**Task 13: Drawer-local bindings.** Added `ExtractDrawerBindings()` in `completion.go` that walks the tree-sitter CST for `variable_declarator` and `function_declaration` nodes, extracting identifier names. These are appended to completion candidates via the optional `drawerRoot` parameter on `ResolveCandidates()`. Tested: `const myVar = 42; my` → `myVar` suggested as "drawer local".
+
+**Task 14: Yank-to-drawer.** Added `y` key in source/tree focus to copy the selected AST node's source text into the drawer. Uses 1-based-to-0-based offset conversion from `node.Start`/`node.End`, inserts char-by-char (handling newlines), then reparses. Tested: selecting `class Animal {...}` and pressing `y` copies the entire class into the drawer with correct CST.
+
+**Task 15: Drawer resize.** Already implemented via `Ctrl+Up/Down` calling `d.Grow()`.
+
+**Task 16: Identifier completion.** Already implemented in `resolveIdentifierCandidates` — enumerates all global scope bindings + built-in globals + (now) drawer-local bindings, filtered by prefix.
+
+**Task 17: Status bar.** Already implemented via `CursorInfo()`.
+
+**Keybinding fix.** Changed drawer go-to-def from `d` to `Ctrl+d` and highlight-usages from `*` to `Ctrl+g`. Otherwise `d` and `*` can't be typed as regular characters in the editor. Added `Ctrl+n` as alternate completion trigger (Ctrl+Space doesn't work in all terminals).
+
+**Scope fix.** `drawerGoToDefinition` and `drawerHighlightUsages` now search ALL scopes (not just global). This finds bindings like `numbers` which is defined inside a block scope.
+
+**Cursor-1 fix.** Both drawer go-to-def and highlight-usages now try `cursorCol` and `cursorCol-1` to find identifiers at the cursor position.
+
+### What worked
+- Drawer-local bindings detection: simple recursive CST walk, works for const/let/var/function
+- Yank-to-drawer: class body with 8 lines copied correctly, CST parsed immediately
+- Scope-wide search: `numbers` (defined inside `try` block) found and jumped to correctly
+- Identifier completion: `res` + Ctrl+n → `result (const)` — correct filtering and acceptance
+
+### What didn't work
+- `Ctrl+Space` doesn't reach bubbletea in many terminals (sent as NUL byte or ctrl+@). Added `Ctrl+n` and `ctrl+@` as alternatives.
+- `d` and `*` as drawer keys conflicted with regular typing — couldn't type the letter `d`. Fixed by using Ctrl+ prefix.
+
+### What I learned
+- Terminal escape sequences for Ctrl+Space are unreliable. `Ctrl+n` (0x0e) is a reliable alternative.
+- When building an editor inside a TUI app, single-letter keybindings conflict with text input. Use modifier keys (Ctrl+) for commands.
+
+### Test results (all 35 pass)
 ```
 TestExtractContextPropertyDot      — console. → 6 candidates (log, error, warn, info, debug, table)
 TestExtractContextPropertyPartial  — console.lo → 1 candidate (log)
