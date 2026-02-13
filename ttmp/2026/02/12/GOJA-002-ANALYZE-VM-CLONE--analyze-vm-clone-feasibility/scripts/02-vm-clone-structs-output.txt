@@ -1,0 +1,607 @@
+===== global (runtime.go) =====
+type global struct {
+	stash stash
+
+	Object   *Object
+	Array    *Object
+	Function *Object
+	String   *Object
+	Number   *Object
+	BigInt   *Object
+	Boolean  *Object
+	RegExp   *Object
+	Date     *Object
+	Symbol   *Object
+	Proxy    *Object
+	Reflect  *Object
+	Promise  *Object
+	Math     *Object
+	JSON     *Object
+
+	AsyncFunction *Object
+
+	ArrayBuffer       *Object
+	DataView          *Object
+	TypedArray        *Object
+	Uint8Array        *Object
+	Uint8ClampedArray *Object
+	Int8Array         *Object
+	Uint16Array       *Object
+	Int16Array        *Object
+	Uint32Array       *Object
+	Int32Array        *Object
+	Float32Array      *Object
+	Float64Array      *Object
+	BigInt64Array     *Object
+	BigUint64Array    *Object
+
+	WeakSet *Object
+	WeakMap *Object
+	Map     *Object
+	Set     *Object
+
+	Error          *Object
+	AggregateError *Object
+	TypeError      *Object
+	ReferenceError *Object
+	SyntaxError    *Object
+	RangeError     *Object
+	EvalError      *Object
+	URIError       *Object
+
+	GoError *Object
+
+	ObjectPrototype   *Object
+	ArrayPrototype    *Object
+	NumberPrototype   *Object
+	BigIntPrototype   *Object
+	StringPrototype   *Object
+	BooleanPrototype  *Object
+	FunctionPrototype *Object
+	RegExpPrototype   *Object
+	DatePrototype     *Object
+	SymbolPrototype   *Object
+
+	ArrayBufferPrototype *Object
+	DataViewPrototype    *Object
+	TypedArrayPrototype  *Object
+	WeakSetPrototype     *Object
+	WeakMapPrototype     *Object
+	MapPrototype         *Object
+	SetPrototype         *Object
+	PromisePrototype     *Object
+
+	GeneratorFunctionPrototype *Object
+	GeneratorFunction          *Object
+	GeneratorPrototype         *Object
+
+	AsyncFunctionPrototype *Object
+
+	IteratorPrototype             *Object
+	ArrayIteratorPrototype        *Object
+	MapIteratorPrototype          *Object
+	SetIteratorPrototype          *Object
+	StringIteratorPrototype       *Object
+	RegExpStringIteratorPrototype *Object
+
+	ErrorPrototype *Object
+
+	Eval *Object
+
+	thrower *Object
+
+	stdRegexpProto *guardedObject
+
+	weakSetAdder  *Object
+	weakMapAdder  *Object
+	mapAdder      *Object
+	setAdder      *Object
+	arrayValues   *Object
+	arrayToString *Object
+
+	stringproto_trimEnd   *Object
+	stringproto_trimStart *Object
+
+	parseFloat, parseInt *Object
+
+	typedArrayValues *Object
+}
+
+
+===== Runtime (runtime.go) =====
+type Runtime struct {
+	global          global
+	globalObject    *Object
+	stringSingleton *stringObject
+	rand            RandSource
+	now             Now
+	_collator       *collate.Collator
+	parserOptions   []parser.Option
+
+	symbolRegistry map[unistring.String]*Symbol
+
+	fieldsInfoCache  map[reflect.Type]*reflectFieldsInfo
+	methodsInfoCache map[reflect.Type]*reflectMethodsInfo
+
+	fieldNameMapper FieldNameMapper
+
+	vm    *vm
+	hash  *maphash.Hash
+	idSeq uint64
+
+	jobQueue []func()
+
+	promiseRejectionTracker PromiseRejectionTracker
+	asyncContextTracker     AsyncContextTracker
+
+	// Stack for tracking objects currently being converted to string
+	// to detect and handle circular references
+	toStringStack []*Object
+}
+
+
+===== stash (vm.go) =====
+type stash struct {
+	values    []Value
+	extraArgs []Value
+	names     map[unistring.String]uint32
+	obj       *Object
+
+	outer *stash
+
+	// If this is a top-level function stash, sets the type of the function. If set, dynamic var declarations
+	// created by direct eval go here.
+	funcType funcType
+}
+
+
+===== context (vm.go) =====
+type context struct {
+	prg       *Program
+	stash     *stash
+	privEnv   *privateEnv
+	newTarget Value
+	result    Value
+	pc, sb    int
+	args      int
+}
+
+
+===== tryFrame (vm.go) =====
+type tryFrame struct {
+	// holds an uncaught exception for the 'finally' block
+	exception *Exception
+
+	callStackLen, iterLen, refLen uint32
+
+	sp      int32
+	stash   *stash
+	privEnv *privateEnv
+
+	catchPos, finallyPos, finallyRet int32
+}
+
+
+===== execCtx (vm.go) =====
+type execCtx struct {
+	context
+	stack     []Value
+	tryStack  []tryFrame
+	iterStack []iterStackItem
+	refStack  []ref
+}
+
+
+===== vm (vm.go) =====
+type vm struct {
+	r            *Runtime
+	prg          *Program
+	pc           int
+	stack        valueStack
+	sp, sb, args int
+
+	stash     *stash
+	privEnv   *privateEnv
+	callStack []context
+	iterStack []iterStackItem
+	refStack  []ref
+	tryStack  []tryFrame
+	newTarget Value
+	result    Value
+
+	maxCallStackSize int
+
+	stashAllocs int
+
+	interrupted   uint32
+	interruptVal  interface{}
+	interruptLock sync.Mutex
+
+	curAsyncRunner *asyncRunner
+
+	profTracker *profTracker
+}
+
+
+===== privateId (object.go) =====
+type privateId struct {
+	typ      *privateEnvType
+	name     unistring.String
+	idx      uint32
+	isMethod bool
+}
+
+
+===== privateEnvType (object.go) =====
+type privateEnvType struct {
+	numFields, numMethods uint32
+}
+
+
+===== privateEnv (object.go) =====
+type privateEnv struct {
+	instanceType, staticType *privateEnvType
+
+	names privateNames
+
+	outer *privateEnv
+}
+
+
+===== privateElements (object.go) =====
+type privateElements struct {
+	methods []Value
+	fields  []Value
+}
+
+
+===== Object (object.go) =====
+type Object struct {
+	id      uint64
+	runtime *Runtime
+	self    objectImpl
+
+	weakRefs map[weakMap]Value
+}
+
+
+===== baseObject (object.go) =====
+type baseObject struct {
+	class      string
+	val        *Object
+	prototype  *Object
+	extensible bool
+
+	values    map[unistring.String]Value
+	propNames []unistring.String
+
+	lastSortedPropLen, idxPropCount int
+
+	symValues *orderedMap
+
+	privateElements map[*privateEnvType]*privateElements
+}
+
+
+===== baseFuncObject (func.go) =====
+type baseFuncObject struct {
+	baseObject
+
+	lenProp valueProperty
+}
+
+
+===== baseJsFuncObject (func.go) =====
+type baseJsFuncObject struct {
+	baseFuncObject
+
+	stash   *stash
+	privEnv *privateEnv
+
+	prg    *Program
+	src    string
+	strict bool
+}
+
+
+===== funcObject (func.go) =====
+type funcObject struct {
+	baseJsFuncObject
+}
+
+
+===== generatorFuncObject (func.go) =====
+type generatorFuncObject struct {
+	baseJsFuncObject
+}
+
+
+===== asyncFuncObject (func.go) =====
+type asyncFuncObject struct {
+	baseJsFuncObject
+}
+
+
+===== classFuncObject (func.go) =====
+type classFuncObject struct {
+	baseJsFuncObject
+	initFields   *Program
+	computedKeys []Value
+
+	privateEnvType *privateEnvType
+	privateMethods []Value
+
+	derived bool
+}
+
+
+===== methodFuncObject (func.go) =====
+type methodFuncObject struct {
+	baseJsFuncObject
+	homeObject *Object
+}
+
+
+===== generatorMethodFuncObject (func.go) =====
+type generatorMethodFuncObject struct {
+	methodFuncObject
+}
+
+
+===== asyncMethodFuncObject (func.go) =====
+type asyncMethodFuncObject struct {
+	methodFuncObject
+}
+
+
+===== arrowFuncObject (func.go) =====
+type arrowFuncObject struct {
+	baseJsFuncObject
+	funcObj   *Object
+	newTarget Value
+}
+
+
+===== asyncArrowFuncObject (func.go) =====
+type asyncArrowFuncObject struct {
+	arrowFuncObject
+}
+
+
+===== nativeFuncObject (func.go) =====
+type nativeFuncObject struct {
+	baseFuncObject
+
+	f         func(FunctionCall) Value
+	construct func(args []Value, newTarget *Object) *Object
+}
+
+
+===== wrappedFuncObject (func.go) =====
+type wrappedFuncObject struct {
+	nativeFuncObject
+	wrapped reflect.Value
+}
+
+
+===== boundFuncObject (func.go) =====
+type boundFuncObject struct {
+	nativeFuncObject
+	wrapped *Object
+}
+
+
+===== generatorObject (func.go) =====
+type generatorObject struct {
+	baseObject
+	gen       generator
+	delegated *iteratorRecord
+	state     generatorState
+}
+
+
+===== asyncRunner (func.go) =====
+type asyncRunner struct {
+	gen        generator
+	promiseCap *promiseCapability
+	f          *Object
+	vmCall     func(*vm, int)
+}
+
+
+===== generator (func.go) =====
+type generator struct {
+	ctx execCtx
+	vm  *vm
+
+	tryStackLen, iterStackLen, refStackLen uint32
+}
+
+
+===== jobCallback (builtin_promise.go) =====
+type jobCallback struct {
+	callback func(FunctionCall) Value
+}
+
+
+===== promiseCapability (builtin_promise.go) =====
+type promiseCapability struct {
+	promise               *Object
+	resolveObj, rejectObj *Object
+}
+
+
+===== promiseReaction (builtin_promise.go) =====
+type promiseReaction struct {
+	capability  *promiseCapability
+	typ         promiseReactionType
+	handler     *jobCallback
+	asyncRunner *asyncRunner
+	asyncCtx    interface{}
+}
+
+
+===== Promise (builtin_promise.go) =====
+type Promise struct {
+	baseObject
+	state            PromiseState
+	result           Value
+	fulfillReactions []*promiseReaction
+	rejectReactions  []*promiseReaction
+	handled          bool
+}
+
+
+===== mapEntry (map.go) =====
+type mapEntry struct {
+	key, value Value
+
+	iterPrev, iterNext *mapEntry
+	hNext              *mapEntry
+}
+
+
+===== orderedMap (map.go) =====
+type orderedMap struct {
+	hash                *maphash.Hash
+	hashTable           map[uint64]*mapEntry
+	iterFirst, iterLast *mapEntry
+	size                int
+}
+
+
+===== orderedMapIter (map.go) =====
+type orderedMapIter struct {
+	m   *orderedMap
+	cur *mapEntry
+}
+
+
+===== mapObject (builtin_map.go) =====
+type mapObject struct {
+	baseObject
+	m *orderedMap
+}
+
+
+===== mapIterObject (builtin_map.go) =====
+type mapIterObject struct {
+	baseObject
+	iter *orderedMapIter
+	kind iterationKind
+}
+
+
+===== setObject (builtin_set.go) =====
+type setObject struct {
+	baseObject
+	m *orderedMap
+}
+
+
+===== setIterObject (builtin_set.go) =====
+type setIterObject struct {
+	baseObject
+	iter *orderedMapIter
+	kind iterationKind
+}
+
+
+===== weakMapObject (builtin_weakmap.go) =====
+type weakMapObject struct {
+	baseObject
+	m weakMap
+}
+
+
+===== weakSetObject (builtin_weakset.go) =====
+type weakSetObject struct {
+	baseObject
+	s weakMap
+}
+
+
+===== arrayBufferObject (typedarrays.go) =====
+type arrayBufferObject struct {
+	baseObject
+	detached bool
+	data     []byte
+}
+
+
+===== dataViewObject (typedarrays.go) =====
+type dataViewObject struct {
+	baseObject
+	viewedArrayBuf      *arrayBufferObject
+	byteLen, byteOffset int
+}
+
+
+===== typedArrayObject (typedarrays.go) =====
+type typedArrayObject struct {
+	baseObject
+	viewedArrayBuf *arrayBufferObject
+	defaultCtor    *Object
+	length, offset int
+	elemSize       int
+	typedArray     typedArray
+}
+
+
+===== proxyObject (proxy.go) =====
+type proxyObject struct {
+	baseObject
+	target  *Object
+	handler proxyHandler
+	call    func(FunctionCall) Value
+	ctor    func(args []Value, newTarget *Object) *Object
+}
+
+
+===== baseDynamicObject (object_dynamic.go) =====
+type baseDynamicObject struct {
+	val       *Object
+	prototype *Object
+}
+
+
+===== dynamicObject (object_dynamic.go) =====
+type dynamicObject struct {
+	baseDynamicObject
+	d DynamicObject
+}
+
+
+===== dynamicArray (object_dynamic.go) =====
+type dynamicArray struct {
+	baseDynamicObject
+	a DynamicArray
+}
+
+
+===== objectGoReflect (object_goreflect.go) =====
+type objectGoReflect struct {
+	baseObject
+	origValue, fieldsValue reflect.Value
+
+	fieldsInfo  *reflectFieldsInfo
+	methodsInfo *reflectMethodsInfo
+
+	methodsValue reflect.Value
+
+	valueCache map[string]reflectValueWrapper
+
+	toString, valueOf func() Value
+
+	toJson func() interface{}
+}
+
+
+===== errorObject (builtin_error.go) =====
+type errorObject struct {
+	baseObject
+	stack          []StackFrame
+	stackPropAdded bool
+}
+
+
